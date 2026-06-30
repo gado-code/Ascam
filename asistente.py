@@ -379,12 +379,13 @@ def iniciar_mensaje_streaming():
     tb.configure(state="normal")
     if _hay_mensajes:
         tb.insert("end", "\n\n")
-    # Resolución explícita del índice antes de insertar el placeholder,
-    # para que el mark quede justo antes de "…" y no dependa de "end-1c" post-insert.
+    tb.insert("end", "…", "asistente")
+    # Mark se coloca DESPUÉS de insertar "…", así end-1c apunta al "…"
+    # y no al segundo \n del separador. De lo contrario delete(MARK,"end")
+    # se lleva el \n junto con el placeholder, dejando un solo salto.
     inicio = tb.index("end-1c")
     tb.mark_set(_MARCA_STREAM, inicio)
     tb.mark_gravity(_MARCA_STREAM, "left")
-    tb.insert("end", "…", "asistente")
     tb.configure(state="disabled")
     _burbuja_actual = True
     _hay_mensajes   = True
