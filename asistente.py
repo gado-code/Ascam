@@ -225,33 +225,75 @@ def _pedir_confirmacion(descripcion: str) -> bool:
     return _res_confirmacion
 
 
-def _intentar_parsear_tool_call_texto(content: str):
-    """Detecta una tool-call que el modelo escribió como JSON de texto plano.
+def _parsear_tool_calls_texto(content: str) -> list:
+    """Detecta TODAS las tool-calls que el modelo escribió como JSON de texto plano.
 
     El template de llama3.2 en Ollama instruye al modelo a responder con
     {"name": ..., "parameters": {...}} como TEXTO cuando hay tools activas
     (ver `ollama show llama3.2:3b --template`). Ollama normalmente "levanta"
     ese texto al campo nativo message.tool_calls, pero ese parseo es best-effort
-    en el servidor: si falla, el JSON crudo llega aquí como message.content y
-    el código original lo mostraba tal cual al usuario en vez de ejecutarlo.
+    en el servidor: si falla, el JSON crudo llega aquí como message.content.
 
-    Solo se activa si TODO el contenido (sin espacios extra) es un único JSON
-    con forma de tool-call — evita falsos positivos sobre texto normal o JSON
-    incidental dentro de una respuesta en prosa.
+    El modelo puede emitir VARIAS tool-calls seguidas en una sola respuesta
+    (una por línea, o concatenadas sin separador) — se observó en producción
+    un caso real con 4 tool-calls en un solo texto. json.JSONDecoder.raw_decode
+    permite leer varios objetos JSON consecutivos del mismo string, a
+    diferencia de un único json.loads que solo acepta un objeto.
+
+    Solo se activa si el contenido EMPIEZA con "{" — si lo primero no es
+    JSON, se asume prosa normal y se devuelve lista vacía (evita falsos
+    positivos sobre respuestas de texto normales).
     """
     if not content:
-        return None
-    try:
-        data = json.loads(content.strip())
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    nombre = data.get("name")
-    parametros = data.get("parameters", data.get("arguments"))
-    if not isinstance(nombre, str) or not isinstance(parametros, dict):
-        return None
-    return nombre, parametros
+        return []
+    texto = content.strip()
+    if not texto.startswith("{"):
+        return []
+
+    decoder = json.JSONDecoder()
+    candidatos = []
+    i, n = 0, len(texto)
+    while i < n:
+        while i < n and texto[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            break
+        try:
+            obj, fin = decoder.raw_decode(texto, i)
+        except json.JSONDecodeError:
+            break
+        candidatos.append(obj)
+        i = fin
+
+    resultado = []
+    for data in candidatos:
+        if not isinstance(data, dict):
+            continue
+        nombre = data.get("name")
+        parametros = data.get("parameters", data.get("arguments"))
+        if isinstance(nombre, str) and isinstance(parametros, dict):
+            resultado.append((nombre, parametros))
+    return resultado
+
+
+def _validar_args_tool_call(nombre: str, args: dict):
+    """Verifica que estén todos los argumentos requeridos por el schema.
+
+    Devuelve None si está OK, o un mensaje de error claro si falta algo o el
+    nombre no existe. Se llama ANTES de mostrar el diálogo de confirmación o
+    intentar ejecutar — una tool-call con argumentos vacíos/inválidos se
+    rechaza aquí, no llega al diálogo ni queda como JSON suelto en el chat.
+    """
+    if nombre not in TOOL_REGISTRY:
+        return f"Herramienta desconocida: '{nombre}'"
+    schema = next((t["function"] for t in TOOLS if t["function"]["name"] == nombre), None)
+    if schema is None:
+        return f"Herramienta sin definición: '{nombre}'"
+    requeridos = schema["parameters"].get("required", [])
+    faltantes = [c for c in requeridos if c not in args or args[c] in (None, "", [])]
+    if faltantes:
+        return f"Faltan argumentos requeridos para '{nombre}': {', '.join(faltantes)}"
+    return None
 
 
 # ── Modelo (loop de tool-calling de C.2) ─────────────────────────────────────
@@ -289,57 +331,70 @@ def llamar_modelo(mensaje_usuario):
             tools=TOOLS,
         )
 
-        tool_calls = respuesta.message.tool_calls or []
+        tool_calls_nativas = respuesta.message.tool_calls or []
 
-        nombre = None
-        args   = None
-
-        if tool_calls:
-            tc     = tool_calls[0]
-            nombre = tc.function.name
-            args   = dict(tc.function.arguments)
+        if tool_calls_nativas:
+            # Campo nativo presente: cada elemento ya viene con name/arguments
+            # estructurados. Ollama lo entrega como lista — se procesan TODOS,
+            # no solo el primero (el código original solo miraba tool_calls[0]).
+            llamadas = [(tc.function.name, dict(tc.function.arguments)) for tc in tool_calls_nativas]
         else:
-            # El campo nativo vino vacío: puede que el modelo haya escrito
-            # la tool-call como JSON de texto plano (ver
-            # _intentar_parsear_tool_call_texto). Solo se acepta si el
-            # nombre corresponde a una herramienta real — si no, se trata
-            # como texto normal de respuesta (comportamiento sin cambios).
-            parseo = _intentar_parsear_tool_call_texto(respuesta.message.content or "")
-            if parseo and parseo[0] in TOOL_REGISTRY:
-                nombre, args = parseo
+            # El campo nativo vino vacío: el modelo puede haber escrito una o
+            # VARIAS tool-calls como JSON de texto plano en una sola respuesta
+            # (ver _parsear_tool_calls_texto). Cada candidata se valida por
+            # separado más abajo antes de hacer nada con ella.
+            llamadas = _parsear_tool_calls_texto(respuesta.message.content or "")
 
-        if nombre is not None:
-            entrada = TOOL_REGISTRY.get(nombre, {})
-            es_destructiva = isinstance(entrada, dict) and entrada.get("destructiva", False)
+        if llamadas:
+            total = len(llamadas)
+            tool_calls_payload   = []
+            tool_results_payload = []
 
-            if es_destructiva:
-                desc = entrada["descripcion_humana"](args)
-                ventana.after(0, actualizar_mensaje_streaming, "⏳ Esperando confirmación…")
-                if not _pedir_confirmacion(desc):
-                    resultado = {"cancelado": True, "motivo": "El usuario canceló la acción."}
+            for idx, (nombre, args) in enumerate(llamadas, start=1):
+                prefijo = f"({idx}/{total}) " if total > 1 else ""
+
+                error_validacion = _validar_args_tool_call(nombre, args)
+                if error_validacion:
+                    # Argumentos vacíos/inválidos o herramienta inexistente:
+                    # se rechaza ANTES del diálogo y de ejecutar_herramienta.
+                    # No queda como JSON suelto en el chat ni dispara confirmación.
+                    ventana.after(0, actualizar_mensaje_streaming, f"⚠ {prefijo}{error_validacion}")
+                    resultado = {"error": error_validacion, "rechazada_por_validacion": True}
                 else:
-                    ventana.after(0, actualizar_mensaje_streaming, f"⚙ Ejecutando {nombre}…")
-                    # confirmado=True solo llega aquí porque _pedir_confirmacion()
-                    # devolvió True desde el diálogo modal real (clic del usuario).
-                    # Nunca se deriva de args (el dict que controla el modelo).
-                    resultado = ejecutar_herramienta(nombre, args, confirmado=True)
-            else:
-                ventana.after(0, actualizar_mensaje_streaming, f"⚙ Consultando {nombre}…")
-                resultado = ejecutar_herramienta(nombre, args)
+                    entrada = TOOL_REGISTRY[nombre]
+                    es_destructiva = entrada.get("destructiva", False)
+
+                    if es_destructiva:
+                        desc = entrada["descripcion_humana"](args)
+                        ventana.after(0, actualizar_mensaje_streaming, f"⏳ {prefijo}Esperando confirmación…")
+                        if not _pedir_confirmacion(desc):
+                            resultado = {"cancelado": True, "motivo": "El usuario canceló la acción."}
+                        else:
+                            ventana.after(0, actualizar_mensaje_streaming, f"⚙ {prefijo}Ejecutando {nombre}…")
+                            # confirmado=True solo llega aquí porque _pedir_confirmacion()
+                            # devolvió True desde el diálogo modal real (clic del usuario).
+                            # Nunca se deriva de args (el dict que controla el modelo).
+                            resultado = ejecutar_herramienta(nombre, args, confirmado=True)
+                    else:
+                        ventana.after(0, actualizar_mensaje_streaming, f"⚙ {prefijo}Consultando {nombre}…")
+                        resultado = ejecutar_herramienta(nombre, args)
+
+                tool_calls_payload.append({"function": {"name": nombre, "arguments": args}})
+                tool_results_payload.append(resultado)
 
             mensajes.append({
                 "role": "assistant",
                 "content": respuesta.message.content or "",
-                "tool_calls": [
-                    {"function": {"name": nombre, "arguments": args}}
-                ],
+                "tool_calls": tool_calls_payload,
             })
-            mensajes.append({
-                "role": "tool",
-                "content": json.dumps(resultado, ensure_ascii=False, default=str),
-            })
+            for resultado in tool_results_payload:
+                mensajes.append({
+                    "role": "tool",
+                    "content": json.dumps(resultado, ensure_ascii=False, default=str),
+                })
 
-            # ── Segunda llamada: respuesta final en streaming ─────────────────
+            # ── Segunda llamada: respuesta final en streaming, sintetizando
+            #    los resultados de TODAS las tool-calls procesadas ──────────
             stream = ollama.chat(
                 model="llama3.2:3b",
                 messages=mensajes,
@@ -358,14 +413,13 @@ def llamar_modelo(mensaje_usuario):
                 historial.append({
                     "role": "assistant",
                     "content": "",
-                    "tool_calls": [
-                        {"function": {"name": nombre, "arguments": args}}
-                    ],
+                    "tool_calls": tool_calls_payload,
                 })
-                historial.append({
-                    "role": "tool",
-                    "content": json.dumps(resultado, ensure_ascii=False, default=str),
-                })
+                for resultado in tool_results_payload:
+                    historial.append({
+                        "role": "tool",
+                        "content": json.dumps(resultado, ensure_ascii=False, default=str),
+                    })
                 historial.append({"role": "assistant", "content": texto_completo})
                 insertar_mensaje(sesion_actual_id, "assistant", texto_completo)
 

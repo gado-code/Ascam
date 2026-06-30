@@ -206,6 +206,146 @@ except Exception as e:
 
 print()
 
+# ── PARTE 1.6 — parser multi-tool-call + validación de argumentos ────────────
+#
+# Caso real reportado en producción: el modelo emitió 4 tool-calls en una
+# sola respuesta de texto plano (notas_completar, notas_borrar, organizar,
+# programar_crear — las últimas 3 con argumentos vacíos). Solo la primera
+# debe sobrevivir hasta el diálogo de confirmación; las otras 3 deben
+# rechazarse por validación de argumentos ANTES de llegar ahí. Reproduce la
+# lógica de llamar_modelo() con stubs — nunca llama a notas_borrar,
+# organizar ni programar_crear reales.
+
+print("=" * 60)
+print("PARTE 1.6 — parser multi-tool-call + validación de argumentos")
+print("=" * 60)
+
+
+def _parsear_tool_calls_texto(content: str) -> list:
+    import json as _json
+    if not content:
+        return []
+    texto = content.strip()
+    if not texto.startswith("{"):
+        return []
+    decoder = _json.JSONDecoder()
+    candidatos = []
+    i, n = 0, len(texto)
+    while i < n:
+        while i < n and texto[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            break
+        try:
+            obj, fin = decoder.raw_decode(texto, i)
+        except _json.JSONDecodeError:
+            break
+        candidatos.append(obj)
+        i = fin
+    resultado = []
+    for data in candidatos:
+        if not isinstance(data, dict):
+            continue
+        nombre = data.get("name")
+        parametros = data.get("parameters", data.get("arguments"))
+        if isinstance(nombre, str) and isinstance(parametros, dict):
+            resultado.append((nombre, parametros))
+    return resultado
+
+
+def _validar_args_tool_call(nombre: str, args: dict):
+    if nombre not in TOOL_REGISTRY:
+        return f"Herramienta desconocida: '{nombre}'"
+    schema = next((t["function"] for t in TOOLS if t["function"]["name"] == nombre), None)
+    if schema is None:
+        return f"Herramienta sin definición: '{nombre}'"
+    requeridos = schema["parameters"].get("required", [])
+    faltantes = [c for c in requeridos if c not in args or args[c] in (None, "", [])]
+    if faltantes:
+        return f"Faltan argumentos requeridos para '{nombre}': {', '.join(faltantes)}"
+    return None
+
+
+# 1.6.1 — detecta las 4 tool-calls del caso real (no solo la primera)
+CASO_REAL = (
+    '{"name":"notas_completar","parameters":{"id_nota":1}}\n'
+    '{"name":"notas_borrar","parameters":{}}\n'
+    '{"name":"organizar","parameters":{}}\n'
+    '{"name":"programar_crear","parameters":{}}'
+)
+llamadas = _parsear_tool_calls_texto(CASO_REAL)
+if len(llamadas) == 4:
+    ok("parser detecta las 4 tool-calls del caso real (no solo la primera)")
+else:
+    fallo(f"parser detectó {len(llamadas)} tool-calls, esperaba 4")
+
+# 1.6.2 — solo la primera (notas_completar con id_nota) pasa la validación;
+# las otras 3 se rechazan por argumentos faltantes, con stubs para verificar
+# que ningún diálogo ni ejecución real ocurre para las rechazadas.
+_dialogos = []
+_ejecuciones = []
+
+def _confirmar_stub(desc):
+    _dialogos.append(desc)
+    return False  # cancelamos siempre — no debe importar para este test
+
+def _ejecutar_stub(nombre, args, confirmado=False):
+    _ejecuciones.append((nombre, args, confirmado))
+    return {"ok": True}
+
+esperado = [
+    ("notas_completar", "valida"),
+    ("notas_borrar", "rechazada"),
+    ("organizar", "rechazada"),
+    ("programar_crear", "rechazada"),
+]
+observado = []
+for nombre, args in llamadas:
+    error = _validar_args_tool_call(nombre, args)
+    if error:
+        observado.append((nombre, "rechazada"))
+    else:
+        entrada = TOOL_REGISTRY[nombre]
+        if entrada.get("destructiva", False):
+            desc = entrada["descripcion_humana"](args)
+            if _confirmar_stub(desc):
+                _ejecutar_stub(nombre, args, confirmado=True)
+            observado.append((nombre, "valida"))
+        else:
+            _ejecutar_stub(nombre, args)
+            observado.append((nombre, "valida"))
+
+if observado == esperado:
+    ok("solo notas_completar (con id_nota) pasa validación; las otras 3 se rechazan")
+else:
+    fallo(f"clasificación inesperada: {observado} (esperado {esperado})")
+
+if _dialogos == ["Marcar nota #1 como completada"]:
+    ok("un único diálogo de confirmación mostrado (solo para la tool-call válida)")
+else:
+    fallo(f"diálogos mostrados inesperados: {_dialogos}")
+
+if _ejecuciones == []:
+    ok("cero ejecuciones reales (la única válida fue cancelada en el stub, las demás ni llegaron)")
+else:
+    fallo(f"se registraron ejecuciones inesperadas: {_ejecuciones}")
+
+# 1.6.3 — sanity: una sola tool-call válida sigue funcionando igual que antes
+una_sola = _parsear_tool_calls_texto('{"name":"resumen_dia","parameters":{}}')
+if len(una_sola) == 1 and una_sola[0][0] == "resumen_dia":
+    ok("caso de una sola tool-call (regresión) sigue detectándose correctamente")
+else:
+    fallo(f"regresión en caso de una sola tool-call: {una_sola}")
+
+# 1.6.4 — prosa normal no genera falsos positivos
+sin_tool = _parsear_tool_calls_texto("De nada, que tengas un buen día.")
+if sin_tool == []:
+    ok("texto de prosa normal no se confunde con tool-calls")
+else:
+    fallo(f"falso positivo sobre prosa normal: {sin_tool}")
+
+print()
+
 # ── PARTE 2 — Diálogo de confirmación (GUI interactiva) ──────────────────────
 
 print("=" * 60)
