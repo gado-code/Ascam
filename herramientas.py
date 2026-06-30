@@ -16,6 +16,7 @@ Estrategia de importación:
   directos de sus módulos sin subprocess ni instalación de paquetes.
 """
 
+import functools
 import inspect
 import sys
 from pathlib import Path
@@ -108,8 +109,39 @@ def resumen_dia() -> dict:
     }
 
 
+# ── Red de seguridad (C.3.1) — segunda capa, independiente del parser ─────────
+#
+# Por qué existe: el flujo de confirmación en asistente.py (_pedir_confirmacion)
+# es una decisión que toma el LLAMADOR antes de invocar ejecutar_herramienta().
+# Es "seguridad por convención": cualquier código nuevo que llame a una función
+# destructiva directamente (un script de test, una futura feature, un bug en
+# asistente.py) se saltaría el diálogo sin que nada lo impida. Este decorador
+# mueve la garantía a la función misma: sin confirmado=True explícito, no
+# ejecuta nada, sin importar quién la llame ni cómo.
+#
+# confirmado nunca debe salir de args (el dict que genera el modelo). Por eso
+# es keyword-only y functools.wraps preserva la firma ORIGINAL de la función
+# de cara a inspect.signature (ver ejecutar_herramienta): si el modelo
+# alucina {"confirmado": true} dentro de sus argumentos, el filtrado por
+# inspect.signature lo descarta porque "confirmado" no es parte de la firma
+# real (p.ej. de notas_borrar(id_nota)) — solo del wrapper.
+
+def requiere_confirmacion(fn):
+    """Bloquea la ejecución de `fn` salvo que se reciba confirmado=True real."""
+    @functools.wraps(fn)
+    def wrapper(*args, confirmado: bool = False, **kwargs):
+        if not confirmado:
+            raise PermissionError(
+                f"'{fn.__name__}' es una acción destructiva y requiere "
+                "confirmación explícita (confirmado=True). No se ejecutó nada."
+            )
+        return fn(*args, **kwargs)
+    return wrapper
+
+
 # ── Herramientas destructivas (C.3) ───────────────────────────────────────────
 
+@requiere_confirmacion
 def notas_completar(id_nota: int) -> dict:
     """Marca una nota como completada."""
     from modulos import notas
@@ -120,6 +152,7 @@ def notas_completar(id_nota: int) -> dict:
         return {"error": str(e)}
 
 
+@requiere_confirmacion
 def notas_borrar(id_nota: int) -> dict:
     """Borra permanentemente una nota."""
     from modulos import notas
@@ -130,6 +163,7 @@ def notas_borrar(id_nota: int) -> dict:
         return {"error": str(e)}
 
 
+@requiere_confirmacion
 def organizar_carpeta(carpeta: str) -> dict:
     """Organiza los archivos de una carpeta moviéndolos a subcarpetas por tipo."""
     import organizador
@@ -141,6 +175,7 @@ def organizar_carpeta(carpeta: str) -> dict:
         return {"error": str(e)}
 
 
+@requiere_confirmacion
 def programar_crear(carpeta: str, hora: str, frecuencia: str) -> dict:
     """Crea la tarea programada del organizador en el Programador de tareas de Windows."""
     from modulos import automatizacion
@@ -151,6 +186,7 @@ def programar_crear(carpeta: str, hora: str, frecuencia: str) -> dict:
         return {"error": str(e)}
 
 
+@requiere_confirmacion
 def programar_eliminar() -> dict:
     """Elimina la tarea programada del organizador."""
     from modulos import automatizacion
@@ -214,20 +250,33 @@ TOOL_REGISTRY: dict = {
 
 # ── Ejecutor seguro ────────────────────────────────────────────────────────────
 
-def ejecutar_herramienta(nombre: str, args: dict) -> dict:
+def ejecutar_herramienta(nombre: str, args: dict, *, confirmado: bool = False) -> dict:
     """Llama la herramienta `nombre` filtrando args que no acepta.
 
     El modelo a veces alucina argumentos de otras herramientas (p.ej. manda
     `mostrar_todas` a `monitor_sistema`). Filtrar con inspect evita el
     TypeError y hace que el loop de C.2 también sea robusto.
+
+    `confirmado` es keyword-only y NUNCA debe derivarse de `args` (el dict
+    que controla el modelo) — solo el llamador (asistente.py, después de que
+    _pedir_confirmacion() devuelva True desde el diálogo real) puede pasarlo
+    en True. Para herramientas destructivas, requiere_confirmacion() en
+    herramientas.py es quien aplica la garantía real; aquí solo se reenvía.
     """
     if nombre not in TOOL_REGISTRY:
         return {"error": f"Herramienta desconocida: '{nombre}'"}
 
-    fn = TOOL_REGISTRY[nombre]["fn"]
+    entrada = TOOL_REGISTRY[nombre]
+    fn = entrada["fn"]
     params_validos = inspect.signature(fn).parameters
     args_filtrados = {k: v for k, v in args.items() if k in params_validos}
-    return fn(**args_filtrados)
+
+    try:
+        if entrada.get("destructiva", False):
+            return fn(**args_filtrados, confirmado=confirmado)
+        return fn(**args_filtrados)
+    except PermissionError as e:
+        return {"error": str(e), "bloqueado_por_seguridad": True}
 
 # ── Definiciones JSON-schema para ollama.chat(tools=[...]) ────────────────────
 
