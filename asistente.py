@@ -245,10 +245,14 @@ def _scroll_al_fondo():
         pass
 
 def _wrap_actual():
-    """Ancho máximo de una burbuja: ~72 % del área de chat (estilo iOS)."""
-    frame_mensajes.update_idletasks()
-    ancho = frame_mensajes.winfo_width()
-    return max(220, int(ancho * 0.72)) if ancho > 1 else 460
+    """Estimación inicial del wraplength; cada fila lo corrige vía <Configure>."""
+    w = frame_chat.winfo_width()
+    if w > 10:
+        return max(200, int(w * 0.72))
+    v = ventana.winfo_width()
+    if v > 10:
+        return max(200, int((v - 300) * 0.72))  # 300 ≈ sidebar + márgenes
+    return 274  # seguro para ventana mínima (680 px)
 
 def crear_burbuja(remitente, texto):
     """Crea una burbuja de chat y devuelve su etiqueta de texto.
@@ -279,6 +283,15 @@ def crear_burbuja(remitente, texto):
         text_color=tema.BURBUJA_USER_TEXTO if es_usuario else tema.BURBUJA_ASIST_TEXTO,
     )
     etiqueta.pack(padx=14, pady=10)
+
+    # Corrige el wraplength cuando el layout asigna el ancho real a la fila
+    # (también dispara en cada resize de ventana, manteniendo todas las burbujas).
+    def _on_fila_resize(event):
+        w = event.width - 8  # descontar padx=4 de la burbuja en cada lado
+        if w > 10:
+            etiqueta.configure(wraplength=max(200, int(w * 0.72)))
+
+    fila.bind("<Configure>", _on_fila_resize, add="+")
 
     _scroll_al_fondo()
     return etiqueta
