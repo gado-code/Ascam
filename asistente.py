@@ -33,8 +33,9 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memoria.db")
 sesion_actual_id    = None   # ID de la sesión visible en el chat
 historial           = []     # Mensajes de la sesión activa (lo que recibe Ollama)
 botones_sesion      = {}     # {sesion_id: CTkButton} para el sidebar
-_burbuja_actual     = None   # CTkLabel de la respuesta en curso (destino del streaming)
-_etiquetas_burbujas = []     # Todos los CTkLabel de contenido (para actualizar wraplength)
+_burbuja_actual = None   # True mientras hay streaming en curso, None si no
+_MARCA_STREAM   = "stream_inicio"  # Mark en CTkTextbox: delimita el inicio del bloque en streaming
+_hay_mensajes   = False  # False solo al inicio de sesión; evita leer el textbox para saber si está vacío
 
 cancelar_generacion = threading.Event()
 
@@ -238,80 +239,73 @@ def llamar_modelo(mensaje_usuario):
 
 # ── Chat display (burbujas) ─────────────────────────────────────────────────────
 
-def _scroll_al_fondo():
-    frame_mensajes.update_idletasks()
-    try:
-        frame_mensajes._parent_canvas.yview_moveto(1.0)
-    except Exception:
-        pass
+_scroll_pendiente = False
 
-def _wrap_actual():
-    """Wraplength inicial; frame_chat provee el ancho visible real sin retroalimentación."""
-    w = frame_chat.winfo_width()
-    if w > 10:
-        return max(200, int(w * 0.68))
-    v = ventana.winfo_width()
-    if v > 10:
-        return max(200, int((v - 282) * 0.68))  # 282 ≈ sidebar + márgenes fijos
-    return 472  # seguro para ventana por defecto (980 px)
+def _scroll_al_fondo():
+    """Desplaza al final con debounce de 40 ms para no saturar el loop durante streaming."""
+    global _scroll_pendiente
+    if _scroll_pendiente:
+        return
+    _scroll_pendiente = True
+    def _hacer_scroll():
+        global _scroll_pendiente
+        _scroll_pendiente = False
+        try:
+            frame_mensajes.see("end")
+        except Exception:
+            pass
+    ventana.after(40, _hacer_scroll)
 
 def crear_burbuja(remitente, texto):
-    """Crea una burbuja de chat y devuelve su etiqueta de texto.
-
-    Usuario → coral a la derecha; asistente/otros → superficie neutra a la
-    izquierda. La etiqueta se devuelve para poder actualizarla en streaming.
-    """
-    es_usuario = (remitente == "Tú")
-
-    fila = ctk.CTkFrame(frame_mensajes, fg_color="transparent")
-    fila.pack(fill="x", padx=6, pady=5)
-
-    burbuja = ctk.CTkFrame(
-        fila,
-        fg_color=tema.BURBUJA_USER_BG if es_usuario else tema.BURBUJA_ASIST_BG,
-        corner_radius=18,
-        border_width=0 if es_usuario else 1,
-        border_color=tema.BURBUJA_ASIST_BORDE,
-    )
-    burbuja.pack(side="right" if es_usuario else "left", padx=4)
-
-    etiqueta = ctk.CTkLabel(
-        burbuja,
-        text=texto,
-        justify="left",
-        wraplength=_wrap_actual(),
-        font=(FUENTE, 14),
-        text_color=tema.BURBUJA_USER_TEXTO if es_usuario else tema.BURBUJA_ASIST_TEXTO,
-    )
-    etiqueta.pack(padx=14, pady=10)
-
-    _etiquetas_burbujas.append(etiqueta)
+    """Inserta un mensaje en el CTkTextbox con el tag de usuario o asistente."""
+    global _hay_mensajes
+    tb  = frame_mensajes._textbox
+    tag = "usuario" if remitente == "Tú" else "asistente"
+    tb.configure(state="normal")
+    if _hay_mensajes:
+        tb.insert("end", "\n\n")
+    tb.insert("end", texto, tag)
+    tb.configure(state="disabled")
+    _hay_mensajes = True
     _scroll_al_fondo()
-    return etiqueta
 
 def mostrar_mensaje(remitente, texto):
     crear_burbuja(remitente, texto)
 
 def iniciar_mensaje_streaming():
-    global _burbuja_actual
-    _burbuja_actual = crear_burbuja("Asistente", "…")
+    global _burbuja_actual, _hay_mensajes
+    tb = frame_mensajes._textbox
+    tb.configure(state="normal")
+    if _hay_mensajes:
+        tb.insert("end", "\n\n")
+    # Resolución explícita del índice antes de insertar el placeholder,
+    # para que el mark quede justo antes de "…" y no dependa de "end-1c" post-insert.
+    inicio = tb.index("end-1c")
+    tb.mark_set(_MARCA_STREAM, inicio)
+    tb.mark_gravity(_MARCA_STREAM, "left")
+    tb.insert("end", "…", "asistente")
+    tb.configure(state="disabled")
+    _burbuja_actual = True
+    _hay_mensajes   = True
+    _scroll_al_fondo()
 
 def actualizar_mensaje_streaming(texto):
-    """Reemplaza el texto de la burbuja en curso.
-
-    Con burbujas no hay índices ni marcas que manejar: basta con reescribir
-    el texto de la etiqueta. Imposible que se acumule.
-    """
-    if _burbuja_actual is not None:
-        _burbuja_actual.configure(text=texto)
+    if _burbuja_actual:
+        tb = frame_mensajes._textbox
+        tb.configure(state="normal")
+        tb.delete(_MARCA_STREAM, "end")
+        tb.insert(_MARCA_STREAM, texto, "asistente")
+        tb.configure(state="disabled")
         _scroll_al_fondo()
 
 def limpiar_chat():
-    global _burbuja_actual
-    for hijo in frame_mensajes.winfo_children():
-        hijo.destroy()
+    global _burbuja_actual, _hay_mensajes
+    tb = frame_mensajes._textbox
+    tb.configure(state="normal")
+    tb.delete("1.0", "end")
+    tb.configure(state="disabled")
     _burbuja_actual = None
-    _etiquetas_burbujas.clear()
+    _hay_mensajes   = False
 
 # ── Control del botón Enviar / Detener ────────────────────────────────────────
 
@@ -369,6 +363,14 @@ def alternar_tema():
     modo = "dark" if switch_tema.get() else "light"
     ctk.set_appearance_mode(modo)
     set_config("modo_apariencia", modo)
+    switch_tema.configure(text="Oscuro" if modo == "dark" else "Claro")
+    # Los tags de tk.Text no se actualizan solos con CTK: hay que refrescar el color del asistente
+    try:
+        frame_mensajes._textbox.tag_configure(
+            "asistente", foreground=_lado(tema.BURBUJA_ASIST_TEXTO)
+        )
+    except Exception:
+        pass
 
 # ── Sesiones ───────────────────────────────────────────────────────────────────
 
@@ -599,26 +601,37 @@ etiqueta_sesion = ctk.CTkLabel(
 )
 etiqueta_sesion.grid(row=0, column=0, sticky="ew", padx=10, pady=(2, 6))
 
-# Contenedor scrollable de burbujas (fondo transparente: se ven sobre la ventana)
-frame_mensajes = ctk.CTkScrollableFrame(
+# CTkTextbox: widget único para el historial de chat.
+# wrap="word" maneja el ajuste de línea de forma nativa, sin cálculos de wraplength.
+# El scroll es puro Tk/C-level → sin glitches en scroll rápido.
+frame_mensajes = ctk.CTkTextbox(
     frame_chat,
-    fg_color="transparent",
-    label_text="",
+    wrap="word",
+    state="disabled",
+    fg_color=tema.FONDO,
+    border_width=0,
+    corner_radius=0,
+    font=(FUENTE, 14),
 )
 frame_mensajes.grid(row=1, column=0, sticky="nsew")
 
-# Actualiza wraplength de todas las burbujas cuando frame_chat cambia de tamaño.
-# frame_chat está FUERA del scrollable: su ancho es siempre el ancho visible real
-# y no tiene retroalimentación con el contenido de las burbujas.
-def _on_chat_resize(event):
-    wrap = max(200, int(event.width * 0.68))
-    for et in _etiquetas_burbujas:
-        try:
-            et.configure(wraplength=wrap)
-        except Exception:
-            pass
-
-frame_chat.bind("<Configure>", _on_chat_resize, add="+")
+# Tags de estilo para cada tipo de mensaje
+frame_mensajes._textbox.tag_configure(
+    "usuario",
+    foreground=ACENTO,
+    font=(FUENTE, 14, "bold"),
+    justify="right",
+    spacing1=4,
+    spacing3=4,
+)
+frame_mensajes._textbox.tag_configure(
+    "asistente",
+    foreground=_lado(tema.BURBUJA_ASIST_TEXTO),
+    font=(FUENTE, 14),
+    justify="left",
+    spacing1=4,
+    spacing3=4,
+)
 
 # Barra inferior: campo de texto + botón circular Enviar/Detener
 marco_inferior = ctk.CTkFrame(frame_chat, fg_color="transparent")
@@ -665,15 +678,24 @@ modo_guardado = get_config("modo_apariencia", "dark")
 ctk.set_appearance_mode(modo_guardado)
 if modo_guardado == "dark":
     switch_tema.select()
+    switch_tema.configure(text="Oscuro")
 else:
     switch_tema.deselect()
+    switch_tema.configure(text="Claro")
 
 actualizar_lista_sesiones()
 
-sesiones = obtener_sesiones()
-if sesiones:
-    seleccionar_sesion(sesiones[0][0], sesiones[0][1])
-else:
-    crear_nueva_sesion()
+def _iniciar():
+    """Carga la primera sesión después del primer ciclo del mainloop.
 
+    Diferir 1 ms garantiza que el layout de CTk ya se procesó y que
+    frame_chat.winfo_width() devuelve el ancho real (no 0 ni el fallback).
+    """
+    sesiones = obtener_sesiones()
+    if sesiones:
+        seleccionar_sesion(sesiones[0][0], sesiones[0][1])
+    else:
+        crear_nueva_sesion()
+
+ventana.after(1, _iniciar)
 ventana.mainloop()
