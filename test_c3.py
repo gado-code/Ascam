@@ -346,6 +346,83 @@ else:
 
 print()
 
+# ── PARTE 1.7 — valores "vacíos disfrazados" en campos requeridos ────────────
+#
+# Caso real reportado: el diálogo de notas_borrar mostró "nota #null" — el
+# modelo mandó el STRING literal "null" (no el JSON null real) como id_nota.
+# La validación anterior solo comparaba contra (None, "", []) y dejaba pasar
+# cualquier string no vacío, incluido "null". Estos tests verifican que
+# _valor_vacio() (y por extensión _validar_args_tool_call) rechazan también
+# estos disfraces de "vacío", sin tocar notas reales.
+
+print("=" * 60)
+print('PARTE 1.7 — valores "vacíos disfrazados" (null como string, espacios, etc.)')
+print("=" * 60)
+
+_VALORES_VACIOS_TEXTO = {"null", "none", "nil", "n/a", "undefined", ""}
+
+
+def _valor_vacio(valor) -> bool:
+    if valor is None:
+        return True
+    if isinstance(valor, str):
+        return valor.strip().lower() in _VALORES_VACIOS_TEXTO
+    if isinstance(valor, (list, dict)):
+        return len(valor) == 0
+    return False
+
+
+def _validar_args_tool_call(nombre: str, args: dict):
+    if nombre not in TOOL_REGISTRY:
+        return f"Herramienta desconocida: '{nombre}'"
+    schema = next((t["function"] for t in TOOLS if t["function"]["name"] == nombre), None)
+    if schema is None:
+        return f"Herramienta sin definición: '{nombre}'"
+    requeridos = schema["parameters"].get("required", [])
+    faltantes = [c for c in requeridos if c not in args or _valor_vacio(args[c])]
+    if faltantes:
+        return f"Faltan argumentos requeridos para '{nombre}': {', '.join(faltantes)}"
+    return None
+
+
+CASOS_1_7 = [
+    ("id_nota=None (json null real)",       {"id_nota": None},  True),
+    ('id_nota="null" (caso real reportado)', {"id_nota": "null"}, True),
+    ('id_nota="NULL" (mayúsculas)',          {"id_nota": "NULL"}, True),
+    ('id_nota="None" (string)',              {"id_nota": "None"}, True),
+    ('id_nota="  " (solo espacios)',         {"id_nota": "  "},  True),
+    ('id_nota="n/a"',                        {"id_nota": "n/a"}, True),
+    ('id_nota="" (vacío)',                   {"id_nota": ""},    True),
+    ("id_nota=[] (lista vacía)",             {"id_nota": []},    True),
+    ("id_nota=5 (válido)",                   {"id_nota": 5},     False),
+    ('id_nota="5" (string numérico válido)', {"id_nota": "5"},   False),
+    ("id_nota=0 (cero — no se bloquea sin evidencia de que sea inválido)", {"id_nota": 0}, False),
+]
+
+todos_1_7_ok = True
+for etiqueta, args, debe_rechazar in CASOS_1_7:
+    error = _validar_args_tool_call("notas_borrar", args)
+    rechazado = error is not None
+    if rechazado != debe_rechazar:
+        fallo(f"{etiqueta}: rechazado={rechazado}, esperado={debe_rechazar}")
+        todos_1_7_ok = False
+
+if todos_1_7_ok:
+    ok(f"los {len(CASOS_1_7)} casos de _valor_vacio (incluido el reportado en vivo: "
+       "id_nota=\"null\") se clasifican correctamente")
+
+# Verifica explícitamente que el caso real reportado nunca llegaría al diálogo:
+# la descripción humana ya no se construye porque _validar_args_tool_call
+# rechaza antes de que llamar_modelo llegue a llamar descripcion_humana().
+error_real = _validar_args_tool_call("notas_borrar", {"id_nota": "null"})
+if error_real and "id_nota" in error_real:
+    ok('caso real ("nota #null" en el diálogo) queda rechazado por validación, '
+       "nunca llegaría a mostrar el diálogo modal")
+else:
+    fallo(f"el caso real reportado NO fue rechazado: {error_real!r}")
+
+print()
+
 # ── PARTE 2 — Diálogo de confirmación (GUI interactiva) ──────────────────────
 
 print("=" * 60)

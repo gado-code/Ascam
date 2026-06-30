@@ -276,6 +276,27 @@ def _parsear_tool_calls_texto(content: str) -> list:
     return resultado
 
 
+_VALORES_VACIOS_TEXTO = {"null", "none", "nil", "n/a", "undefined", ""}
+
+
+def _valor_vacio(valor) -> bool:
+    """True si `valor` equivale a "no se proporcionó nada", aunque el campo exista.
+
+    El modelo a veces no manda JSON null real sino el STRING literal "null"
+    (o "None", o solo espacios) cuando no tiene un valor real que poner —
+    caso real observado: notas_borrar con id_nota="null" disparó el diálogo
+    mostrando "nota #null" porque "null" (string) no es None ni "" y pasaba
+    la comparación anterior (`valor in (None, "", [])`).
+    """
+    if valor is None:
+        return True
+    if isinstance(valor, str):
+        return valor.strip().lower() in _VALORES_VACIOS_TEXTO
+    if isinstance(valor, (list, dict)):
+        return len(valor) == 0
+    return False
+
+
 def _validar_args_tool_call(nombre: str, args: dict):
     """Verifica que estén todos los argumentos requeridos por el schema.
 
@@ -283,6 +304,10 @@ def _validar_args_tool_call(nombre: str, args: dict):
     nombre no existe. Se llama ANTES de mostrar el diálogo de confirmación o
     intentar ejecutar — una tool-call con argumentos vacíos/inválidos se
     rechaza aquí, no llega al diálogo ni queda como JSON suelto en el chat.
+
+    No basta con comprobar que el campo exista: debe tener además un valor
+    real (ver _valor_vacio) — un campo presente pero con null/"null"/""/
+    espacios se trata igual que un campo ausente.
     """
     if nombre not in TOOL_REGISTRY:
         return f"Herramienta desconocida: '{nombre}'"
@@ -290,7 +315,7 @@ def _validar_args_tool_call(nombre: str, args: dict):
     if schema is None:
         return f"Herramienta sin definición: '{nombre}'"
     requeridos = schema["parameters"].get("required", [])
-    faltantes = [c for c in requeridos if c not in args or args[c] in (None, "", [])]
+    faltantes = [c for c in requeridos if c not in args or _valor_vacio(args[c])]
     if faltantes:
         return f"Faltan argumentos requeridos para '{nombre}': {', '.join(faltantes)}"
     return None
