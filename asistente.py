@@ -30,10 +30,11 @@ Tienes herramientas para consultar el sistema, las notas y el resumen del día; 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memoria.db")
 
 # Variables globales de estado
-sesion_actual_id = None   # ID de la sesión visible en el chat
-historial        = []     # Mensajes de la sesión activa (lo que recibe Ollama)
-botones_sesion   = {}     # {sesion_id: CTkButton} para el sidebar
-_burbuja_actual  = None   # CTkLabel de la respuesta en curso (destino del streaming)
+sesion_actual_id    = None   # ID de la sesión visible en el chat
+historial           = []     # Mensajes de la sesión activa (lo que recibe Ollama)
+botones_sesion      = {}     # {sesion_id: CTkButton} para el sidebar
+_burbuja_actual     = None   # CTkLabel de la respuesta en curso (destino del streaming)
+_etiquetas_burbujas = []     # Todos los CTkLabel de contenido (para actualizar wraplength)
 
 cancelar_generacion = threading.Event()
 
@@ -245,14 +246,14 @@ def _scroll_al_fondo():
         pass
 
 def _wrap_actual():
-    """Estimación inicial del wraplength; cada fila lo corrige vía <Configure>."""
+    """Wraplength inicial; frame_chat provee el ancho visible real sin retroalimentación."""
     w = frame_chat.winfo_width()
     if w > 10:
-        return max(200, int(w * 0.72))
+        return max(200, int(w * 0.68))
     v = ventana.winfo_width()
     if v > 10:
-        return max(200, int((v - 300) * 0.72))  # 300 ≈ sidebar + márgenes
-    return 274  # seguro para ventana mínima (680 px)
+        return max(200, int((v - 282) * 0.68))  # 282 ≈ sidebar + márgenes fijos
+    return 472  # seguro para ventana por defecto (980 px)
 
 def crear_burbuja(remitente, texto):
     """Crea una burbuja de chat y devuelve su etiqueta de texto.
@@ -284,15 +285,7 @@ def crear_burbuja(remitente, texto):
     )
     etiqueta.pack(padx=14, pady=10)
 
-    # Corrige el wraplength cuando el layout asigna el ancho real a la fila
-    # (también dispara en cada resize de ventana, manteniendo todas las burbujas).
-    def _on_fila_resize(event):
-        w = event.width - 8  # descontar padx=4 de la burbuja en cada lado
-        if w > 10:
-            etiqueta.configure(wraplength=max(200, int(w * 0.72)))
-
-    fila.bind("<Configure>", _on_fila_resize, add="+")
-
+    _etiquetas_burbujas.append(etiqueta)
     _scroll_al_fondo()
     return etiqueta
 
@@ -318,6 +311,7 @@ def limpiar_chat():
     for hijo in frame_mensajes.winfo_children():
         hijo.destroy()
     _burbuja_actual = None
+    _etiquetas_burbujas.clear()
 
 # ── Control del botón Enviar / Detener ────────────────────────────────────────
 
@@ -612,6 +606,19 @@ frame_mensajes = ctk.CTkScrollableFrame(
     label_text="",
 )
 frame_mensajes.grid(row=1, column=0, sticky="nsew")
+
+# Actualiza wraplength de todas las burbujas cuando frame_chat cambia de tamaño.
+# frame_chat está FUERA del scrollable: su ancho es siempre el ancho visible real
+# y no tiene retroalimentación con el contenido de las burbujas.
+def _on_chat_resize(event):
+    wrap = max(200, int(event.width * 0.68))
+    for et in _etiquetas_burbujas:
+        try:
+            et.configure(wraplength=wrap)
+        except Exception:
+            pass
+
+frame_chat.bind("<Configure>", _on_chat_resize, add="+")
 
 # Barra inferior: campo de texto + botón circular Enviar/Detener
 marco_inferior = ctk.CTkFrame(frame_chat, fg_color="transparent")
