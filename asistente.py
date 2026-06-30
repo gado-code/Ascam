@@ -9,9 +9,12 @@ import ollama
 from datetime import datetime
 
 from herramientas import TOOLS, ejecutar_herramienta
+import tema
+from tema import FUENTE, ACENTO, ACENTO_HOVER
 
+# Modo por defecto; al arrancar se sobrescribe con la preferencia guardada en DB.
 ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("blue")
+ctk.set_default_color_theme("blue")  # base neutra; los colores reales se fijan por widget
 
 # ── System prompt ──────────────────────────────────────────────────────────────
 SYSTEM_PROMPT = """Eres un asistente personal local llamado Ascam.
@@ -26,19 +29,22 @@ Tienes herramientas para consultar el sistema, las notas y el resumen del día; 
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memoria.db")
 
-MARCA_RESPUESTA = "inicio_respuesta"
-
-COLOR_ENVIAR_FG    = ("#3B8ED0", "#1F6AA5")
-COLOR_ENVIAR_HOVER = ("#36719F", "#144870")
-COLOR_DETENER_FG    = ("#c0392b", "#922b21")
-COLOR_DETENER_HOVER = ("#a93226", "#7b241c")
-
 # Variables globales de estado
-sesion_actual_id    = None
-historial           = []
-botones_sesion      = {}
+sesion_actual_id = None   # ID de la sesión visible en el chat
+historial        = []     # Mensajes de la sesión activa (lo que recibe Ollama)
+botones_sesion   = {}     # {sesion_id: CTkButton} para el sidebar
+_burbuja_actual  = None   # CTkLabel de la respuesta en curso (destino del streaming)
 
 cancelar_generacion = threading.Event()
+
+
+def _lado(tupla):
+    """Devuelve el color (claro u oscuro) de una tupla según el modo actual.
+
+    Lo necesitan los widgets clásicos de Tkinter (tk.Menu) que NO entienden
+    las tuplas (claro, oscuro) de CustomTkinter ni conmutan solos.
+    """
+    return tupla[0] if ctk.get_appearance_mode() == "Light" else tupla[1]
 
 # ── Base de datos ──────────────────────────────────────────────────────────────
 
@@ -61,6 +67,28 @@ def init_db():
                 FOREIGN KEY (sesion_id) REFERENCES sesiones(id)
             )
         """)
+        # Tabla simple clave/valor para preferencias (p.ej. el modo claro/oscuro).
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS config (
+                clave TEXT PRIMARY KEY,
+                valor TEXT
+            )
+        """)
+
+def get_config(clave, defecto=None):
+    with sqlite3.connect(DB_PATH) as con:
+        fila = con.execute(
+            "SELECT valor FROM config WHERE clave = ?", (clave,)
+        ).fetchone()
+    return fila[0] if fila else defecto
+
+def set_config(clave, valor):
+    with sqlite3.connect(DB_PATH) as con:
+        con.execute(
+            "INSERT INTO config (clave, valor) VALUES (?, ?) "
+            "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
+            (clave, str(valor))
+        )
 
 def nueva_sesion_db():
     nombre = datetime.now().strftime("Sesión %d %b, %H:%M")
@@ -105,10 +133,10 @@ def eliminar_sesion_db(sesion_id):
         con.execute("DELETE FROM mensajes WHERE sesion_id = ?", (sesion_id,))
         con.execute("DELETE FROM sesiones WHERE id = ?", (sesion_id,))
 
-# ── Modelo (C.2: tool-calling loop) ───────────────────────────────────────────
+# ── Modelo (loop de tool-calling de C.2 — NO modificar aquí) ────────────────────
 
 def llamar_modelo(mensaje_usuario):
-    """Detecta tool_calls en la primera llamada; ejecuta y rein yecta si los hay.
+    """Llama al modelo, maneja tool calls y muestra la respuesta en streaming.
 
     Flujo con herramienta:
       1. Primera llamada sin streaming → detectar tool_calls
@@ -118,6 +146,9 @@ def llamar_modelo(mensaje_usuario):
     Flujo sin herramienta:
       1. Primera llamada sin streaming → respuesta de texto directa
       2. Mostrar el texto (ya disponible, sin streaming)
+
+    Corre en un hilo separado; todas las actualizaciones de GUI van
+    por ventana.after(0, ...) para ser thread-safe.
     """
     global historial
 
@@ -151,7 +182,9 @@ def llamar_modelo(mensaje_usuario):
             mensajes.append({
                 "role": "assistant",
                 "content": respuesta.message.content or "",
-                "tool_calls": [{"function": {"name": nombre, "arguments": args}}],
+                "tool_calls": [
+                    {"function": {"name": nombre, "arguments": args}}
+                ],
             })
             mensajes.append({
                 "role": "tool",
@@ -177,7 +210,9 @@ def llamar_modelo(mensaje_usuario):
                 historial.append({
                     "role": "assistant",
                     "content": "",
-                    "tool_calls": [{"function": {"name": nombre, "arguments": args}}],
+                    "tool_calls": [
+                        {"function": {"name": nombre, "arguments": args}}
+                    ],
                 })
                 historial.append({
                     "role": "tool",
@@ -200,38 +235,76 @@ def llamar_modelo(mensaje_usuario):
     finally:
         ventana.after(0, finalizar_modo_generando)
 
-# ── Chat display ───────────────────────────────────────────────────────────────
+# ── Chat display (burbujas) ─────────────────────────────────────────────────────
+
+def _scroll_al_fondo():
+    frame_mensajes.update_idletasks()
+    try:
+        frame_mensajes._parent_canvas.yview_moveto(1.0)
+    except Exception:
+        pass
+
+def _wrap_actual():
+    """Ancho máximo de una burbuja: ~72 % del área de chat (estilo iOS)."""
+    frame_mensajes.update_idletasks()
+    ancho = frame_mensajes.winfo_width()
+    return max(220, int(ancho * 0.72)) if ancho > 1 else 460
+
+def crear_burbuja(remitente, texto):
+    """Crea una burbuja de chat y devuelve su etiqueta de texto.
+
+    Usuario → coral a la derecha; asistente/otros → superficie neutra a la
+    izquierda. La etiqueta se devuelve para poder actualizarla en streaming.
+    """
+    es_usuario = (remitente == "Tú")
+
+    fila = ctk.CTkFrame(frame_mensajes, fg_color="transparent")
+    fila.pack(fill="x", padx=6, pady=5)
+
+    burbuja = ctk.CTkFrame(
+        fila,
+        fg_color=tema.BURBUJA_USER_BG if es_usuario else tema.BURBUJA_ASIST_BG,
+        corner_radius=18,
+        border_width=0 if es_usuario else 1,
+        border_color=tema.BURBUJA_ASIST_BORDE,
+    )
+    burbuja.pack(side="right" if es_usuario else "left", padx=4)
+
+    etiqueta = ctk.CTkLabel(
+        burbuja,
+        text=texto,
+        justify="left",
+        wraplength=_wrap_actual(),
+        font=(FUENTE, 14),
+        text_color=tema.BURBUJA_USER_TEXTO if es_usuario else tema.BURBUJA_ASIST_TEXTO,
+    )
+    etiqueta.pack(padx=14, pady=10)
+
+    _scroll_al_fondo()
+    return etiqueta
 
 def mostrar_mensaje(remitente, texto):
-    area_chat.configure(state="normal")
-    etiqueta = {"Tú": "▶ Tú:\n", "Asistente": "🤖 Asistente:\n"}.get(
-        remitente, f"⚠ {remitente}:\n"
-    )
-    area_chat.insert("end", etiqueta + texto + "\n\n")
-    area_chat.configure(state="disabled")
-    area_chat.see("end")
+    crear_burbuja(remitente, texto)
 
 def iniciar_mensaje_streaming():
-    area_chat.configure(state="normal")
-    area_chat.insert("end", "🤖 Asistente:\n")
-    # end-1c coloca la marca ANTES del \n final; con gravedad "left" la marca
-    # queda fija aunque insertemos texto después — garantía de no-acumulación.
-    area_chat.mark_set(MARCA_RESPUESTA, "end-1c")
-    area_chat.mark_gravity(MARCA_RESPUESTA, "left")
-    area_chat.configure(state="disabled")
+    global _burbuja_actual
+    _burbuja_actual = crear_burbuja("Asistente", "…")
 
 def actualizar_mensaje_streaming(texto):
-    area_chat.configure(state="normal")
-    area_chat.delete(MARCA_RESPUESTA, "end")
-    # El \n inicial restaura el salto de línea que borramos al hacer delete hasta "end"
-    area_chat.insert(MARCA_RESPUESTA, "\n" + texto + "\n\n")
-    area_chat.configure(state="disabled")
-    area_chat.see("end")
+    """Reemplaza el texto de la burbuja en curso.
+
+    Con burbujas no hay índices ni marcas que manejar: basta con reescribir
+    el texto de la etiqueta. Imposible que se acumule.
+    """
+    if _burbuja_actual is not None:
+        _burbuja_actual.configure(text=texto)
+        _scroll_al_fondo()
 
 def limpiar_chat():
-    area_chat.configure(state="normal")
-    area_chat.delete("1.0", "end")
-    area_chat.configure(state="disabled")
+    global _burbuja_actual
+    for hijo in frame_mensajes.winfo_children():
+        hijo.destroy()
+    _burbuja_actual = None
 
 # ── Control del botón Enviar / Detener ────────────────────────────────────────
 
@@ -249,18 +322,18 @@ def iniciar_modo_generando():
     entrada.configure(state="disabled")
     bloquear_sidebar(True)
     boton_enviar.configure(
-        text="■ Detener",
-        fg_color=COLOR_DETENER_FG,
-        hover_color=COLOR_DETENER_HOVER,
+        text="■",
+        fg_color=tema.DETENER_BG,
+        hover_color=tema.DETENER_HOVER,
         command=detener_generacion,
         state="normal"
     )
 
 def finalizar_modo_generando():
     boton_enviar.configure(
-        text="Enviar",
-        fg_color=COLOR_ENVIAR_FG,
-        hover_color=COLOR_ENVIAR_HOVER,
+        text="↑",
+        fg_color=ACENTO,
+        hover_color=ACENTO_HOVER,
         command=enviar_mensaje
     )
     bloquear_sidebar(False)
@@ -283,12 +356,23 @@ def enviar_mensaje(evento=None):
     iniciar_modo_generando()
     threading.Thread(target=llamar_modelo, args=(mensaje,), daemon=True).start()
 
+# ── Tema claro / oscuro ─────────────────────────────────────────────────────────
+
+def alternar_tema():
+    modo = "dark" if switch_tema.get() else "light"
+    ctk.set_appearance_mode(modo)
+    set_config("modo_apariencia", modo)
+
 # ── Sesiones ───────────────────────────────────────────────────────────────────
 
 def resaltar_boton(sesion_id):
+    """Resalta con coral la sesión activa; el resto queda transparente."""
     for sid, btn in botones_sesion.items():
-        color = ("#3a7ebf", "#1f6aa5") if sid == sesion_id else ("gray75", "gray25")
-        btn.configure(fg_color=color)
+        activo = (sid == sesion_id)
+        btn.configure(
+            fg_color=ACENTO if activo else "transparent",
+            text_color=("#FFFFFF", "#FFFFFF") if activo else tema.BURBUJA_ASIST_TEXTO,
+        )
 
 def seleccionar_sesion(sesion_id, nombre=""):
     global sesion_actual_id, historial
@@ -315,11 +399,12 @@ def seleccionar_sesion(sesion_id, nombre=""):
     entrada.focus()
 
 def mostrar_menu_sesion(event, sesion_id, nombre):
+    # tk.Menu no entiende las tuplas (claro, oscuro); resolvemos el lado actual.
     menu = tk.Menu(
         ventana, tearoff=0,
-        bg="#2b2b2b", fg="white",
-        activebackground="#3a7ebf", activeforeground="white",
-        font=("Consolas", 11), bd=0
+        bg=_lado(tema.HEADER_BG), fg=_lado(tema.BURBUJA_ASIST_TEXTO),
+        activebackground=ACENTO, activeforeground="white",
+        font=(FUENTE, 10), bd=0
     )
     menu.add_command(
         label="  ✏  Renombrar",
@@ -382,9 +467,12 @@ def actualizar_lista_sesiones():
             frame_lista_sesiones,
             text=nombre_corto,
             anchor="w",
-            fg_color=("gray75", "gray25"),
-            hover_color=("#2d6fba", "#1a5a8f"),
-            height=30,
+            fg_color="transparent",
+            hover_color=tema.HOVER_NEUTRO,
+            text_color=tema.BURBUJA_ASIST_TEXTO,
+            font=(FUENTE, 12),
+            corner_radius=10,
+            height=34,
             command=lambda sid=sesion_id, n=nombre: seleccionar_sesion(sid, n)
         )
         btn.pack(fill="x", padx=2, pady=2)
@@ -406,82 +494,143 @@ ventana = ctk.CTk()
 ventana.title("Ascam")
 ventana.geometry("980x640")
 ventana.minsize(680, 460)
+ventana.configure(fg_color=tema.FONDO)
 
-marco_principal = ctk.CTkFrame(ventana)
-marco_principal.pack(fill="both", expand=True, padx=8, pady=8)
+# ── Header (barra superior estilo macOS) ────────────────────────────────────────
+
+header = ctk.CTkFrame(ventana, height=46, corner_radius=0, fg_color=tema.HEADER_BG)
+header.pack(fill="x", side="top")
+header.pack_propagate(False)
+
+# Semáforos decorativos de macOS (colores fijos en ambos modos)
+contenedor_semaforos = ctk.CTkFrame(header, fg_color="transparent")
+contenedor_semaforos.pack(side="left", padx=(16, 12))
+for _color in (tema.SEMAFORO_ROJO, tema.SEMAFORO_AMARILLO, tema.SEMAFORO_VERDE):
+    punto = ctk.CTkFrame(contenedor_semaforos, width=11, height=11,
+                         corner_radius=6, fg_color=_color)
+    punto.pack(side="left", padx=3)
+    punto.pack_propagate(False)
+
+# Título de la app (texto neutro: el coral se reserva para lo interactivo)
+ctk.CTkLabel(
+    header, text="Ascam",
+    font=(FUENTE, 15, "bold"),
+    text_color=tema.BURBUJA_ASIST_TEXTO,
+).pack(side="left", padx=4)
+
+# Toggle claro/oscuro a la derecha (track coral cuando está encendido)
+switch_tema = ctk.CTkSwitch(
+    header, text="Oscuro",
+    command=alternar_tema,
+    progress_color=ACENTO,
+    font=(FUENTE, 12),
+    text_color=tema.TEXTO_SECUNDARIO,
+)
+switch_tema.pack(side="right", padx=18)
+
+# Línea divisoria muy sutil bajo el header
+ctk.CTkFrame(ventana, height=1, corner_radius=0,
+             fg_color=tema.HEADER_BORDE).pack(fill="x", side="top")
+
+# ── Cuerpo: sidebar + chat ──────────────────────────────────────────────────────
+
+marco_principal = ctk.CTkFrame(ventana, fg_color=tema.FONDO)
+marco_principal.pack(fill="both", expand=True, padx=10, pady=10)
 marco_principal.grid_columnconfigure(1, weight=1)
 marco_principal.grid_rowconfigure(0, weight=1)
 
 # ── Sidebar ────────────────────────────────────────────────────────────────────
 
-sidebar = ctk.CTkFrame(marco_principal, width=210, corner_radius=8)
-sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+sidebar = ctk.CTkFrame(marco_principal, width=230, corner_radius=16,
+                       fg_color=tema.HEADER_BG)
+sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
 sidebar.grid_propagate(False)
 sidebar.grid_columnconfigure(0, weight=1)
 sidebar.grid_rowconfigure(2, weight=1)
 
 ctk.CTkLabel(
-    sidebar, text="Sesiones",
-    font=("Consolas", 14, "bold")
-).grid(row=0, column=0, padx=10, pady=(12, 8), sticky="ew")
+    sidebar, text="Conversaciones",
+    font=(FUENTE, 12),
+    text_color=tema.TEXTO_SECUNDARIO,
+    anchor="w",
+).grid(row=0, column=0, padx=18, pady=(16, 8), sticky="ew")
 
 boton_nueva_sesion = ctk.CTkButton(
-    sidebar, text="+ Nueva sesión",
+    sidebar, text="+  Nueva conversación",
     command=crear_nueva_sesion,
-    fg_color=("#2ea055", "#1e7a3e"),
-    hover_color=("#259048", "#186634"),
-    height=34
+    fg_color=tema.CAMPO_BG,
+    hover_color=tema.HOVER_NEUTRO,
+    text_color=tema.BURBUJA_ASIST_TEXTO,
+    border_width=1,
+    border_color=tema.CAMPO_BORDE,
+    font=(FUENTE, 13),
+    anchor="w",
+    corner_radius=12,
+    height=38,
 )
-boton_nueva_sesion.grid(row=1, column=0, padx=8, pady=(0, 8), sticky="ew")
+boton_nueva_sesion.grid(row=1, column=0, padx=10, pady=(0, 10), sticky="ew")
 
 frame_lista_sesiones = ctk.CTkScrollableFrame(
     sidebar,
-    label_text="Historial",
-    label_font=("Consolas", 11)
+    fg_color="transparent",
+    label_text="",
 )
-frame_lista_sesiones.grid(row=2, column=0, sticky="nsew", padx=4, pady=(0, 6))
+frame_lista_sesiones.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 8))
 
 # ── Chat ───────────────────────────────────────────────────────────────────────
 
-frame_chat = ctk.CTkFrame(marco_principal, corner_radius=8)
+frame_chat = ctk.CTkFrame(marco_principal, corner_radius=0, fg_color="transparent")
 frame_chat.grid(row=0, column=1, sticky="nsew")
 frame_chat.grid_columnconfigure(0, weight=1)
 frame_chat.grid_rowconfigure(1, weight=1)
 
 etiqueta_sesion = ctk.CTkLabel(
     frame_chat, text="",
-    font=("Consolas", 11),
+    font=(FUENTE, 11),
     anchor="w",
-    text_color=("gray50", "gray65")
+    text_color=tema.TEXTO_SECUNDARIO
 )
-etiqueta_sesion.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 2))
+etiqueta_sesion.grid(row=0, column=0, sticky="ew", padx=10, pady=(2, 6))
 
-area_chat = ctk.CTkTextbox(
+# Contenedor scrollable de burbujas (fondo transparente: se ven sobre la ventana)
+frame_mensajes = ctk.CTkScrollableFrame(
     frame_chat,
-    state="disabled",
-    wrap="word",
-    font=("Consolas", 13)
+    fg_color="transparent",
+    label_text="",
 )
-area_chat.grid(row=1, column=0, sticky="nsew", padx=6, pady=0)
+frame_mensajes.grid(row=1, column=0, sticky="nsew")
 
+# Barra inferior: campo de texto + botón circular Enviar/Detener
 marco_inferior = ctk.CTkFrame(frame_chat, fg_color="transparent")
-marco_inferior.grid(row=2, column=0, sticky="ew", padx=6, pady=8)
+marco_inferior.grid(row=2, column=0, sticky="ew", padx=4, pady=(10, 4))
 
 entrada = ctk.CTkEntry(
     marco_inferior,
-    placeholder_text="Escribe tu mensaje...",
-    font=("Consolas", 13),
+    placeholder_text="Escribe tu mensaje…",
+    placeholder_text_color=tema.PLACEHOLDER,
+    font=(FUENTE, 13),
+    fg_color=tema.CAMPO_BG,
+    text_color=tema.BURBUJA_ASIST_TEXTO,
+    border_color=tema.CAMPO_BORDE,
+    border_width=1,
+    corner_radius=14,
+    height=44,
     state="disabled"
 )
-entrada.pack(side="left", fill="x", expand=True, padx=(0, 6))
+entrada.pack(side="left", fill="x", expand=True, padx=(0, 8))
 entrada.bind("<Return>", enviar_mensaje)
 
+# Botón circular (estilo iOS): flecha al enviar, cuadrado al detener
 boton_enviar = ctk.CTkButton(
     marco_inferior,
-    text="Enviar",
-    width=100,
-    fg_color=COLOR_ENVIAR_FG,
-    hover_color=COLOR_ENVIAR_HOVER,
+    text="↑",
+    width=44,
+    height=44,
+    corner_radius=22,
+    font=(FUENTE, 18, "bold"),
+    fg_color=ACENTO,
+    hover_color=ACENTO_HOVER,
+    text_color="#FFFFFF",
     command=enviar_mensaje,
     state="disabled"
 )
@@ -490,6 +639,15 @@ boton_enviar.pack(side="right")
 # ── Arranque ───────────────────────────────────────────────────────────────────
 
 init_db()
+
+# Aplica el modo de apariencia guardado (por defecto oscuro) y sincroniza el switch
+modo_guardado = get_config("modo_apariencia", "dark")
+ctk.set_appearance_mode(modo_guardado)
+if modo_guardado == "dark":
+    switch_tema.select()
+else:
+    switch_tema.deselect()
+
 actualizar_lista_sesiones()
 
 sesiones = obtener_sesiones()
