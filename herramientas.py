@@ -108,12 +108,108 @@ def resumen_dia() -> dict:
     }
 
 
-# ── Registro (nombre → función) ────────────────────────────────────────────────
+# ── Herramientas destructivas (C.3) ───────────────────────────────────────────
+
+def notas_completar(id_nota: int) -> dict:
+    """Marca una nota como completada."""
+    from modulos import notas
+    try:
+        notas.completar(id_nota)
+        return {"ok": True, "id_nota": id_nota}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def notas_borrar(id_nota: int) -> dict:
+    """Borra permanentemente una nota."""
+    from modulos import notas
+    try:
+        notas.borrar(id_nota)
+        return {"ok": True, "id_nota": id_nota}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def organizar_carpeta(carpeta: str) -> dict:
+    """Organiza los archivos de una carpeta moviéndolos a subcarpetas por tipo."""
+    import organizador
+    ruta = Path(carpeta).resolve()
+    try:
+        organizador.organizar(ruta)
+        return {"ok": True, "carpeta": str(ruta)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def programar_crear(carpeta: str, hora: str, frecuencia: str) -> dict:
+    """Crea la tarea programada del organizador en el Programador de tareas de Windows."""
+    from modulos import automatizacion
+    try:
+        automatizacion.crear(carpeta, hora, frecuencia)
+        return {"ok": True, "carpeta": carpeta, "hora": hora, "frecuencia": frecuencia}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def programar_eliminar() -> dict:
+    """Elimina la tarea programada del organizador."""
+    from modulos import automatizacion
+    try:
+        automatizacion.eliminar()
+        return {"ok": True}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# ── Registro (nombre → {fn, destructiva, descripcion_humana}) ─────────────────
+#
+# destructiva=True → asistente.py pide confirmación antes de ejecutar.
+# descripcion_humana es un callable(args: dict) → str para el diálogo.
 
 TOOL_REGISTRY: dict = {
-    "monitor_sistema": monitor_sistema,
-    "notas_listar": notas_listar,
-    "resumen_dia": resumen_dia,
+    "monitor_sistema": {
+        "fn": monitor_sistema,
+        "destructiva": False,
+        "descripcion_humana": lambda _: "",
+    },
+    "notas_listar": {
+        "fn": notas_listar,
+        "destructiva": False,
+        "descripcion_humana": lambda _: "",
+    },
+    "resumen_dia": {
+        "fn": resumen_dia,
+        "destructiva": False,
+        "descripcion_humana": lambda _: "",
+    },
+    "notas_completar": {
+        "fn": notas_completar,
+        "destructiva": True,
+        "descripcion_humana": lambda a: f"Marcar nota #{a.get('id_nota', '?')} como completada",
+    },
+    "notas_borrar": {
+        "fn": notas_borrar,
+        "destructiva": True,
+        "descripcion_humana": lambda a: f"Borrar permanentemente la nota #{a.get('id_nota', '?')}",
+    },
+    "organizar": {
+        "fn": organizar_carpeta,
+        "destructiva": True,
+        "descripcion_humana": lambda a: f"Organizar archivos en: {a.get('carpeta', '?')}",
+    },
+    "programar_crear": {
+        "fn": programar_crear,
+        "destructiva": True,
+        "descripcion_humana": lambda a: (
+            f"Programar organización de '{a.get('carpeta', '?')}' "
+            f"— {a.get('frecuencia', '?')} a las {a.get('hora', '?')}"
+        ),
+    },
+    "programar_eliminar": {
+        "fn": programar_eliminar,
+        "destructiva": True,
+        "descripcion_humana": lambda _: "Eliminar la tarea programada del organizador",
+    },
 }
 
 # ── Ejecutor seguro ────────────────────────────────────────────────────────────
@@ -128,7 +224,7 @@ def ejecutar_herramienta(nombre: str, args: dict) -> dict:
     if nombre not in TOOL_REGISTRY:
         return {"error": f"Herramienta desconocida: '{nombre}'"}
 
-    fn = TOOL_REGISTRY[nombre]
+    fn = TOOL_REGISTRY[nombre]["fn"]
     params_validos = inspect.signature(fn).parameters
     args_filtrados = {k: v for k, v in args.items() if k in params_validos}
     return fn(**args_filtrados)
@@ -186,6 +282,116 @@ TOOLS: list = [
                 "y lista de tareas pendientes, todo en un solo resultado. "
                 "Úsala cuando el usuario pida un resumen, quiera saber cómo va el día "
                 "o pida un pantallazo general de su situación."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notas_completar",
+            "description": (
+                "Marca una nota o tarea como completada dado su ID numérico. "
+                "Úsala cuando el usuario quiera marcar una tarea como hecha o finalizada. "
+                "Primero usa notas_listar para obtener el ID correcto si no lo sabes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id_nota": {
+                        "type": "integer",
+                        "description": "ID numérico de la nota a completar.",
+                    }
+                },
+                "required": ["id_nota"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notas_borrar",
+            "description": (
+                "Borra permanentemente una nota dado su ID numérico. "
+                "Esta acción es irreversible: la nota desaparece para siempre. "
+                "Úsala solo cuando el usuario pida explícitamente borrar o eliminar una nota. "
+                "Primero usa notas_listar para obtener el ID correcto si no lo sabes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id_nota": {
+                        "type": "integer",
+                        "description": "ID numérico de la nota a borrar permanentemente.",
+                    }
+                },
+                "required": ["id_nota"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "organizar",
+            "description": (
+                "Mueve los archivos de una carpeta a subcarpetas organizadas por tipo "
+                "(Imágenes, Documentos, Vídeos, etc.). "
+                "Úsala cuando el usuario pida organizar, ordenar o clasificar archivos de una carpeta. "
+                "Pide la ruta de la carpeta al usuario si no la ha indicado."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "carpeta": {
+                        "type": "string",
+                        "description": "Ruta absoluta o relativa de la carpeta a organizar.",
+                    }
+                },
+                "required": ["carpeta"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "programar_crear",
+            "description": (
+                "Crea una tarea programada en Windows que organiza automáticamente "
+                "una carpeta a la hora y frecuencia indicadas. "
+                "Úsala cuando el usuario quiera que la organización se ejecute sola de forma periódica."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "carpeta": {
+                        "type": "string",
+                        "description": "Ruta de la carpeta que se organizará automáticamente.",
+                    },
+                    "hora": {
+                        "type": "string",
+                        "description": "Hora de ejecución en formato HH:MM de 24 horas (ej. 09:30).",
+                    },
+                    "frecuencia": {
+                        "type": "string",
+                        "enum": ["diaria", "semanal", "cada-hora"],
+                        "description": "Frecuencia de ejecución: 'diaria', 'semanal' o 'cada-hora'.",
+                    },
+                },
+                "required": ["carpeta", "hora", "frecuencia"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "programar_eliminar",
+            "description": (
+                "Elimina la tarea programada del organizador del Programador de tareas de Windows. "
+                "Úsala cuando el usuario quiera desactivar o cancelar la organización automática."
             ),
             "parameters": {
                 "type": "object",

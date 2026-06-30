@@ -8,7 +8,7 @@ import customtkinter as ctk
 import ollama
 from datetime import datetime
 
-from herramientas import TOOLS, ejecutar_herramienta
+from herramientas import TOOLS, TOOL_REGISTRY, ejecutar_herramienta
 import tema
 from tema import FUENTE, ACENTO, ACENTO_HOVER
 
@@ -23,7 +23,8 @@ Nunca confundas los roles: tú eres el asistente, no el usuario.
 Si el usuario te dice su nombre u otro dato personal, recuérdalo y úsalo.
 Responde siempre en español, de forma clara, directa y útil.
 No te presentes en cada respuesta; solo hazlo si el usuario te lo pide.
-Tienes herramientas para consultar el sistema, las notas y el resumen del día; úsalas cuando el usuario lo necesite."""
+Tienes herramientas para consultar el sistema, las notas y el resumen del día; úsalas cuando el usuario lo necesite.
+También puedes completar o borrar notas, organizar carpetas y programar tareas automáticas — para estas acciones el usuario debe confirmar antes de que se ejecuten."""
 
 # ── Configuración general ──────────────────────────────────────────────────────
 
@@ -38,6 +39,10 @@ _MARCA_STREAM   = "stream_inicio"  # Mark en CTkTextbox: delimita el inicio del 
 _hay_mensajes   = False  # False solo al inicio de sesión; evita leer el textbox para saber si está vacío
 
 cancelar_generacion = threading.Event()
+
+# C.3 — confirmación de acciones destructivas
+_ev_confirmacion  = threading.Event()
+_res_confirmacion = False
 
 
 def _lado(tupla):
@@ -135,7 +140,92 @@ def eliminar_sesion_db(sesion_id):
         con.execute("DELETE FROM mensajes WHERE sesion_id = ?", (sesion_id,))
         con.execute("DELETE FROM sesiones WHERE id = ?", (sesion_id,))
 
-# ── Modelo (loop de tool-calling de C.2 — NO modificar aquí) ────────────────────
+# ── C.3 — Diálogo de confirmación para herramientas destructivas ──────────────
+
+def _mostrar_dialogo(descripcion: str) -> None:
+    """Crea el CTkToplevel modal y activa _ev_confirmacion al cerrarse.
+
+    Siempre debe llamarse con ventana.after(0, ...) desde el hilo del modelo.
+    El hilo del modelo espera bloqueado en _ev_confirmacion.wait().
+    """
+    global _res_confirmacion
+
+    dialogo = ctk.CTkToplevel(ventana)
+    dialogo.title("Confirmar acción")
+    dialogo.resizable(False, False)
+    dialogo.transient(ventana)
+    dialogo.grab_set()
+
+    ventana.update_idletasks()
+    px = ventana.winfo_x() + ventana.winfo_width()  // 2
+    py = ventana.winfo_y() + ventana.winfo_height() // 2
+    dialogo.geometry(f"420x190+{px - 210}+{py - 95}")
+
+    dialogo.configure(fg_color=tema.FONDO)
+
+    def _confirmar():
+        global _res_confirmacion
+        _res_confirmacion = True
+        dialogo.destroy()
+        _ev_confirmacion.set()
+
+    def _cancelar():
+        global _res_confirmacion
+        _res_confirmacion = False
+        dialogo.destroy()
+        _ev_confirmacion.set()
+
+    dialogo.protocol("WM_DELETE_WINDOW", _cancelar)
+
+    frame = ctk.CTkFrame(dialogo, fg_color="transparent")
+    frame.pack(fill="both", expand=True, padx=24, pady=20)
+
+    ctk.CTkLabel(
+        frame,
+        text="¿Confirmar esta acción?",
+        font=(FUENTE, 15, "bold"),
+        text_color=ACENTO,
+    ).pack(anchor="w")
+
+    ctk.CTkLabel(
+        frame,
+        text=descripcion,
+        font=(FUENTE, 13),
+        wraplength=370,
+        justify="left",
+    ).pack(anchor="w", pady=(6, 16))
+
+    fila_btns = ctk.CTkFrame(frame, fg_color="transparent")
+    fila_btns.pack(anchor="e")
+
+    ctk.CTkButton(
+        fila_btns,
+        text="Cancelar",
+        width=100,
+        fg_color=tema.HOVER_NEUTRO,
+        hover_color=tema.HOVER_NEUTRO,
+        command=_cancelar,
+    ).pack(side="left", padx=(0, 8))
+
+    ctk.CTkButton(
+        fila_btns,
+        text="Confirmar",
+        width=100,
+        fg_color=ACENTO,
+        hover_color=ACENTO_HOVER,
+        command=_confirmar,
+    ).pack(side="left")
+
+
+def _pedir_confirmacion(descripcion: str) -> bool:
+    """Bloquea el hilo del modelo hasta que el usuario confirme o cancele."""
+    _ev_confirmacion.clear()
+    ventana.after(0, _mostrar_dialogo, descripcion)
+    _ev_confirmacion.wait()
+    return _res_confirmacion
+
+
+# ── Modelo (loop de tool-calling de C.2) ─────────────────────────────────────
 
 def llamar_modelo(mensaje_usuario):
     """Llama al modelo, maneja tool calls y muestra la respuesta en streaming.
@@ -177,9 +267,20 @@ def llamar_modelo(mensaje_usuario):
             nombre = tc.function.name
             args   = dict(tc.function.arguments)
 
-            ventana.after(0, actualizar_mensaje_streaming, f"⚙ Consultando {nombre}…")
+            entrada = TOOL_REGISTRY.get(nombre, {})
+            es_destructiva = isinstance(entrada, dict) and entrada.get("destructiva", False)
 
-            resultado = ejecutar_herramienta(nombre, args)
+            if es_destructiva:
+                desc = entrada["descripcion_humana"](args)
+                ventana.after(0, actualizar_mensaje_streaming, "⏳ Esperando confirmación…")
+                if not _pedir_confirmacion(desc):
+                    resultado = {"cancelado": True, "motivo": "El usuario canceló la acción."}
+                else:
+                    ventana.after(0, actualizar_mensaje_streaming, f"⚙ Ejecutando {nombre}…")
+                    resultado = ejecutar_herramienta(nombre, args)
+            else:
+                ventana.after(0, actualizar_mensaje_streaming, f"⚙ Consultando {nombre}…")
+                resultado = ejecutar_herramienta(nombre, args)
 
             mensajes.append({
                 "role": "assistant",
