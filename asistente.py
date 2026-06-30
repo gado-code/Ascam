@@ -319,7 +319,10 @@ def llamar_modelo(mensaje_usuario):
                     resultado = {"cancelado": True, "motivo": "El usuario canceló la acción."}
                 else:
                     ventana.after(0, actualizar_mensaje_streaming, f"⚙ Ejecutando {nombre}…")
-                    resultado = ejecutar_herramienta(nombre, args)
+                    # confirmado=True solo llega aquí porque _pedir_confirmacion()
+                    # devolvió True desde el diálogo modal real (clic del usuario).
+                    # Nunca se deriva de args (el dict que controla el modelo).
+                    resultado = ejecutar_herramienta(nombre, args, confirmado=True)
             else:
                 ventana.after(0, actualizar_mensaje_streaming, f"⚙ Consultando {nombre}…")
                 resultado = ejecutar_herramienta(nombre, args)
