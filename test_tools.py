@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-test_tools.py — Evaluación de Tool Calling para Camino B
-=========================================================
-Somete a llama3.2:3b (y opcionalmente qwen2.5:7b) a 3 escenarios de
-function-calling de complejidad creciente.  100 % offline, sin APIs externas.
+test_tools.py — Evaluación de Tool Calling para ASCAM-B (Fase C.1)
+====================================================================
+Somete a llama3.2:3b (y opcionalmente qwen2.5:7b) a 3 escenarios con
+las herramientas REALES del proyecto (monitor, notas, resumen).
+100 % offline, sin APIs externas.
 
 Modos de ejecución:
-  python test_tools.py                  # Usa llama3.2:3b (modo 1 — nativo Ollama)
-  python test_tools.py --modo 2         # Modo 2: JSON forzado en el prompt
-  python test_tools.py --modelo qwen2.5:7b   # Cambia el modelo
-  python test_tools.py --verbose        # Muestra la respuesta cruda completa
+  python test_tools.py                       # llama3.2:3b, modo 1 (nativo Ollama)
+  python test_tools.py --modo 2              # JSON forzado en system prompt
+  python test_tools.py --modelo qwen2.5:7b   # cambia el modelo
+  python test_tools.py --verbose             # muestra la respuesta cruda completa
 """
 
 import json
@@ -20,12 +21,14 @@ import argparse
 from datetime import datetime
 import ollama
 
+# Las definiciones JSON-schema y las funciones reales vienen de herramientas.py
+from herramientas import TOOLS, TOOL_REGISTRY
+
 # ── Configuración ──────────────────────────────────────────────────────────────
 
 DEFAULT_MODEL = "llama3.2:3b"
 
-# System prompt para MODO 2 (JSON forzado)
-# Se usa cuando el modelo NO usa la API nativa de tools de Ollama
+# System prompt para MODO 2 (JSON forzado, sin API nativa de tools)
 SYSTEM_PROMPT_MODO2 = """You are a function-calling assistant. Your ONLY job is to call functions.
 
 RULES — follow them without exception:
@@ -40,151 +43,37 @@ Available functions:
 
 Now respond to the user's request with a single JSON object."""
 
-# ── Definición de herramientas ─────────────────────────────────────────────────
-
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_current_weather",
-            "description": "Returns the current weather for a given city.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "city": {
-                        "type": "string",
-                        "description": "The name of the city, e.g. 'Madrid'"
-                    },
-                    "unit": {
-                        "type": "string",
-                        "enum": ["celsius", "fahrenheit"],
-                        "description": "Temperature unit. Default is celsius."
-                    }
-                },
-                "required": ["city"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "calculate",
-            "description": "Evaluates a simple math expression and returns the numeric result.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "expression": {
-                        "type": "string",
-                        "description": "A math expression, e.g. '(15 * 4) / 3'"
-                    }
-                },
-                "required": ["expression"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "create_reminder",
-            "description": "Creates a reminder for the user at a specific time.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "Short title of the reminder"
-                    },
-                    "datetime_iso": {
-                        "type": "string",
-                        "description": "Date and time in ISO 8601 format, e.g. '2025-01-15T09:00:00'"
-                    },
-                    "priority": {
-                        "type": "string",
-                        "enum": ["low", "medium", "high"],
-                        "description": "Priority level. Default is medium."
-                    }
-                },
-                "required": ["title", "datetime_iso"]
-            }
-        }
-    }
-]
-
 # ── Escenarios de prueba ───────────────────────────────────────────────────────
+# Los expected_args están vacíos ({}) porque las 3 herramientas de C.1 no tienen
+# argumentos obligatorios. El test verifica que el modelo llame la herramienta
+# CORRECTA; si encima pasa args opcionales válidos, también se ejecutan.
 
 SCENARIOS = [
     {
         "id": 1,
-        "name": "🌤  Clima simple",
-        "description": "Una sola herramienta, un solo argumento obligatorio.",
-        "message": "What is the weather like in Tokyo right now?",
-        "expected_tool": "get_current_weather",
-        "expected_args": {"city": "Tokyo"}
+        "name": "💻  Monitor del sistema",
+        "description": "Herramienta sin argumentos. ¿El modelo la identifica?",
+        "message": "¿Cómo está el sistema? Dime cuánta RAM y CPU estoy usando.",
+        "expected_tool": "monitor_sistema",
+        "expected_args": {},
     },
     {
         "id": 2,
-        "name": "🔢  Cálculo con expresión",
-        "description": "Herramienta con un argumento de tipo string que es una expresión.",
-        "message": "Calculate the result of (128 / 4) + 17 for me.",
-        "expected_tool": "calculate",
-        "expected_args": {"expression": "(128 / 4) + 17"}
+        "name": "📝  Listar notas pendientes",
+        "description": "Herramienta con un arg opcional booleano.",
+        "message": "Muéstrame mis notas y tareas pendientes.",
+        "expected_tool": "notas_listar",
+        "expected_args": {},
     },
     {
         "id": 3,
-        "name": "⏰  Recordatorio con múltiples args",
-        "description": "Tres argumentos: dos obligatorios y uno opcional de enum.",
-        "message": (
-            "Set a high-priority reminder called 'Team standup' "
-            "for tomorrow at 9 AM. Use ISO format for the date: 2025-01-16T09:00:00"
-        ),
-        "expected_tool": "create_reminder",
-        "expected_args": {
-            "title": "Team standup",
-            "datetime_iso": "2025-01-16T09:00:00",
-            "priority": "high"
-        }
-    }
+        "name": "📅  Resumen del día",
+        "description": "Herramienta compuesta (fecha + sistema + tareas).",
+        "message": "Dame un resumen de cómo va el día: estado del sistema y mis tareas.",
+        "expected_tool": "resumen_dia",
+        "expected_args": {},
+    },
 ]
-
-# ── Implementaciones simuladas (offline) ──────────────────────────────────────
-
-def get_current_weather(city: str, unit: str = "celsius") -> dict:
-    """Respuesta simulada — sin API externa."""
-    return {
-        "city": city,
-        "temperature": "22",
-        "unit": unit,
-        "condition": "Partly cloudy",
-        "humidity": "60%",
-        "source": "[SIMULATED — offline]"
-    }
-
-def calculate(expression: str) -> dict:
-    """Evalúa la expresión de forma segura."""
-    try:
-        # Solo permitimos caracteres matemáticos básicos
-        if not re.fullmatch(r"[\d\s\+\-\*\/\(\)\.]+", expression):
-            return {"error": "Expresión no permitida"}
-        result = eval(expression)  # nosec
-        return {"expression": expression, "result": result}
-    except Exception as e:
-        return {"error": str(e)}
-
-def create_reminder(title: str, datetime_iso: str, priority: str = "medium") -> dict:
-    """Crea un recordatorio simulado."""
-    return {
-        "status": "created",
-        "title": title,
-        "datetime": datetime_iso,
-        "priority": priority,
-        "id": f"REM-{hash(title) % 10000:04d}"
-    }
-
-TOOL_REGISTRY = {
-    "get_current_weather": get_current_weather,
-    "calculate": calculate,
-    "create_reminder": create_reminder,
-}
 
 # ── Lógica de evaluación ───────────────────────────────────────────────────────
 
@@ -205,7 +94,7 @@ def evaluar_resultado(tool_name: str, tool_args: dict, scenario: dict) -> dict:
         "tool_ok": tool_ok,
         "all_args_ok": all_args_ok,
         "args_detail": args_ok,
-        "pass": tool_ok and all_args_ok
+        "pass": tool_ok and all_args_ok,
     }
 
 # ── Modo 1: API nativa de Ollama (tools=[...]) ─────────────────────────────────
@@ -216,7 +105,7 @@ def run_modo1(scenario: dict, model: str, verbose: bool) -> dict:
     response = ollama.chat(
         model=model,
         messages=[{"role": "user", "content": scenario["message"]}],
-        tools=TOOLS
+        tools=TOOLS,
     )
     elapsed = time.perf_counter() - start
 
@@ -232,7 +121,7 @@ def run_modo1(scenario: dict, model: str, verbose: bool) -> dict:
             "status": "NO_TOOL_CALL",
             "raw": raw_content,
             "elapsed": elapsed,
-            "pass": False
+            "pass": False,
         }
 
     tc = tool_calls[0]
@@ -241,7 +130,6 @@ def run_modo1(scenario: dict, model: str, verbose: bool) -> dict:
 
     evaluation = evaluar_resultado(tool_name, tool_args, scenario)
 
-    # Ejecuta la herramienta si el nombre es correcto
     tool_result = None
     if tool_name in TOOL_REGISTRY:
         try:
@@ -256,20 +144,18 @@ def run_modo1(scenario: dict, model: str, verbose: bool) -> dict:
         "tool_result": tool_result,
         "evaluation": evaluation,
         "elapsed": elapsed,
-        "pass": evaluation["pass"]
+        "pass": evaluation["pass"],
     }
 
 # ── Modo 2: JSON forzado en system prompt ──────────────────────────────────────
 
 def _extract_json(text: str) -> dict | None:
     """Intenta extraer el primer JSON válido de un string."""
-    # Intento 1: parseo directo
     try:
         return json.loads(text.strip())
     except json.JSONDecodeError:
         pass
 
-    # Intento 2: extrae bloques ```json ... ``` o ``` ... ```
     match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if match:
         try:
@@ -277,7 +163,6 @@ def _extract_json(text: str) -> dict | None:
         except json.JSONDecodeError:
             pass
 
-    # Intento 3: primer bloque { ... } en el texto
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if match:
         try:
@@ -286,6 +171,7 @@ def _extract_json(text: str) -> dict | None:
             pass
 
     return None
+
 
 def run_modo2(scenario: dict, model: str, verbose: bool) -> dict:
     """Usa un system prompt que fuerza respuesta JSON (sin API nativa de tools)."""
@@ -299,8 +185,8 @@ def run_modo2(scenario: dict, model: str, verbose: bool) -> dict:
         model=model,
         messages=[
             {"role": "system", "content": system},
-            {"role": "user",   "content": scenario["message"]}
-        ]
+            {"role": "user", "content": scenario["message"]},
+        ],
     )
     elapsed = time.perf_counter() - start
 
@@ -314,11 +200,11 @@ def run_modo2(scenario: dict, model: str, verbose: bool) -> dict:
             "status": "PARSE_ERROR",
             "raw": raw_content,
             "elapsed": elapsed,
-            "pass": False
+            "pass": False,
         }
 
     tool_name = parsed.get("name", "")
-    tool_args  = parsed.get("arguments", {})
+    tool_args = parsed.get("arguments", {})
 
     evaluation = evaluar_resultado(tool_name, tool_args, scenario)
 
@@ -336,21 +222,29 @@ def run_modo2(scenario: dict, model: str, verbose: bool) -> dict:
         "tool_result": tool_result,
         "evaluation": evaluation,
         "elapsed": elapsed,
-        "pass": evaluation["pass"]
+        "pass": evaluation["pass"],
     }
 
 # ── Reporte en consola ─────────────────────────────────────────────────────────
 
-VERDE  = "\033[92m"
-ROJO   = "\033[91m"
+VERDE    = "\033[92m"
+ROJO     = "\033[91m"
 AMARILLO = "\033[93m"
-AZUL   = "\033[94m"
-NEGRITA = "\033[1m"
-RESET  = "\033[0m"
+AZUL     = "\033[94m"
+NEGRITA  = "\033[1m"
+RESET    = "\033[0m"
 
-def ok(msg):  return f"{VERDE}✔ {msg}{RESET}"
+def ok(msg):   return f"{VERDE}✔ {msg}{RESET}"
 def fail(msg): return f"{ROJO}✘ {msg}{RESET}"
-def warn(msg): return f"{AMARILLO}⚠ {msg}{RESET}"
+
+
+def _truncar_resultado(resultado: dict, max_chars: int = 300) -> str:
+    """Serializa el resultado real y lo trunca para que no tape el reporte."""
+    texto = json.dumps(resultado, ensure_ascii=False, default=str)
+    if len(texto) > max_chars:
+        return texto[:max_chars] + "…}"
+    return texto
+
 
 def imprimir_resultado(scenario: dict, result: dict):
     passed = result.get("pass", False)
@@ -361,7 +255,7 @@ def imprimir_resultado(scenario: dict, result: dict):
     print(f"\n{banner}")
     print(f"  Escenario {sid}: {name}")
     print(f"  {scenario['description']}")
-    print(f"  Consulta: «{scenario['message'][:80]}{'…' if len(scenario['message'])>80 else ''}»")
+    print(f"  Consulta: «{scenario['message'][:80]}»")
     print(f"{'-'*60}")
 
     elapsed = result.get("elapsed", 0)
@@ -374,26 +268,33 @@ def imprimir_resultado(scenario: dict, result: dict):
         print(f"  {fail('ERROR DE PARSEO')} — no se pudo extraer JSON")
         print(f"  Respuesta raw: {result.get('raw','')[:200]!r}")
     else:
-        ev = result.get("evaluation", {})
+        ev      = result.get("evaluation", {})
         tool_ok = ev.get("tool_ok", False)
-        tn = result.get("tool_name","?")
+        tn      = result.get("tool_name", "?")
         print(f"  Herramienta llamada : {ok(tn) if tool_ok else fail(tn)}")
         print(f"  Esperada            : {scenario['expected_tool']}")
-        print(f"  Argumentos:")
-        for k, info in ev.get("args_detail", {}).items():
-            estado = ok(k) if info["match"] else fail(k)
-            print(f"    {estado}")
-            if not info["match"]:
-                print(f"      esperado : {info['expected']!r}")
-                print(f"      recibido : {info['got']!r}")
+
+        args_detail = ev.get("args_detail", {})
+        if args_detail:
+            print("  Argumentos:")
+            for k, info in args_detail.items():
+                estado = ok(k) if info["match"] else fail(k)
+                print(f"    {estado}")
+                if not info["match"]:
+                    print(f"      esperado : {info['expected']!r}")
+                    print(f"      recibido : {info['got']!r}")
+        else:
+            ta = result.get("tool_args", {})
+            print(f"  Args recibidos      : {ta if ta else '(ninguno)'}")
 
         if result.get("tool_result"):
-            print(f"  Resultado simulado  : {json.dumps(result['tool_result'], ensure_ascii=False)}")
+            print(f"  Resultado real      : {_truncar_resultado(result['tool_result'])}")
 
     print(f"  Tiempo de respuesta : {elapsed:.2f}s")
     print(f"  {'─'*20}")
     veredicto = ok("PASSED") if passed else fail("FAILED")
     print(f"  Veredicto           : {veredicto}")
+
 
 def imprimir_resumen(resultados: list, model: str, modo: int):
     total  = len(resultados)
@@ -404,14 +305,14 @@ def imprimir_resumen(resultados: list, model: str, modo: int):
     print(f"  {NEGRITA}RESUMEN FINAL{RESET}")
     print(f"  Modelo : {AZUL}{model}{RESET}  |  Modo : {modo}")
     print(f"  Resultado : {passed}/{total} escenarios ({pct:.0f}%)")
-    print("─"*60)
+    print("─" * 60)
     for i, r in enumerate(resultados):
-        sc = SCENARIOS[i]
+        sc     = SCENARIOS[i]
         estado = ok("PASS") if r.get("pass") else fail("FAIL")
         print(f"  [{estado}]  Escenario {sc['id']}: {sc['name']}")
 
     if pct == 100:
-        print(f"\n  {VERDE}{NEGRITA}🎉 TOOL CALLING ESTABLE — Modelo apto para Camino B{RESET}")
+        print(f"\n  {VERDE}{NEGRITA}🎉 TOOL CALLING ESTABLE — Modelo apto para producción{RESET}")
     elif pct >= 66:
         print(f"\n  {AMARILLO}{NEGRITA}⚠ PARCIALMENTE FUNCIONAL — Revisar prompts o migrar a 7B{RESET}")
     else:
@@ -422,41 +323,40 @@ def imprimir_resumen(resultados: list, model: str, modo: int):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Evaluación de tool calling offline para Camino B"
+        description="Evaluación de tool calling con herramientas reales para ASCAM-B"
     )
     parser.add_argument(
         "--modelo", default=DEFAULT_MODEL,
-        help=f"Nombre del modelo Ollama (default: {DEFAULT_MODEL})"
+        help=f"Nombre del modelo Ollama (default: {DEFAULT_MODEL})",
     )
     parser.add_argument(
         "--modo", type=int, choices=[1, 2], default=1,
-        help="1 = API nativa de tools (default)  |  2 = JSON forzado en system prompt"
+        help="1 = API nativa de tools (default)  |  2 = JSON forzado en system prompt",
     )
     parser.add_argument(
         "--verbose", action="store_true",
-        help="Muestra la respuesta cruda completa del modelo"
+        help="Muestra la respuesta cruda completa del modelo",
     )
     args = parser.parse_args()
 
     print(f"\n{NEGRITA}{'═'*60}")
-    print(f"  CAMINO B — Test de Tool Calling")
+    print(f"  ASCAM-B — Test de Tool Calling (Fase C.1)")
     print(f"  Modelo : {args.modelo}  |  Modo : {args.modo}")
     print(f"  Fecha  : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"{'═'*60}{RESET}")
 
-    # Verifica que el modelo esté disponible
     try:
         modelos_disponibles = [m.model for m in ollama.list().models]
         modelo_base = args.modelo.split(":")[0] if ":" in args.modelo else args.modelo
         match = next(
-            (m for m in modelos_disponibles if m.startswith(args.modelo) or m.startswith(modelo_base)),
-            None
+            (m for m in modelos_disponibles
+             if m.startswith(args.modelo) or m.startswith(modelo_base)),
+            None,
         )
         if not match:
-            print(f"{ROJO}Error: El modelo '{args.modelo}' no está disponible en Ollama.{RESET}")
+            print(f"{ROJO}Error: el modelo '{args.modelo}' no está disponible en Ollama.{RESET}")
             print(f"Modelos disponibles: {', '.join(modelos_disponibles)}")
             sys.exit(1)
-        # Usa el nombre exacto que devuelve Ollama
         args.modelo = match
     except Exception as e:
         print(f"{AMARILLO}No se pudo verificar la lista de modelos: {e}{RESET}")
@@ -474,6 +374,7 @@ def main():
         imprimir_resultado(scenario, result)
 
     imprimir_resumen(resultados, args.modelo, args.modo)
+
 
 if __name__ == "__main__":
     main()
