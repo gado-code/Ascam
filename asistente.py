@@ -225,6 +225,35 @@ def _pedir_confirmacion(descripcion: str) -> bool:
     return _res_confirmacion
 
 
+def _intentar_parsear_tool_call_texto(content: str):
+    """Detecta una tool-call que el modelo escribió como JSON de texto plano.
+
+    El template de llama3.2 en Ollama instruye al modelo a responder con
+    {"name": ..., "parameters": {...}} como TEXTO cuando hay tools activas
+    (ver `ollama show llama3.2:3b --template`). Ollama normalmente "levanta"
+    ese texto al campo nativo message.tool_calls, pero ese parseo es best-effort
+    en el servidor: si falla, el JSON crudo llega aquí como message.content y
+    el código original lo mostraba tal cual al usuario en vez de ejecutarlo.
+
+    Solo se activa si TODO el contenido (sin espacios extra) es un único JSON
+    con forma de tool-call — evita falsos positivos sobre texto normal o JSON
+    incidental dentro de una respuesta en prosa.
+    """
+    if not content:
+        return None
+    try:
+        data = json.loads(content.strip())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    nombre = data.get("name")
+    parametros = data.get("parameters", data.get("arguments"))
+    if not isinstance(nombre, str) or not isinstance(parametros, dict):
+        return None
+    return nombre, parametros
+
+
 # ── Modelo (loop de tool-calling de C.2) ─────────────────────────────────────
 
 def llamar_modelo(mensaje_usuario):
@@ -262,11 +291,24 @@ def llamar_modelo(mensaje_usuario):
 
         tool_calls = respuesta.message.tool_calls or []
 
+        nombre = None
+        args   = None
+
         if tool_calls:
             tc     = tool_calls[0]
             nombre = tc.function.name
             args   = dict(tc.function.arguments)
+        else:
+            # El campo nativo vino vacío: puede que el modelo haya escrito
+            # la tool-call como JSON de texto plano (ver
+            # _intentar_parsear_tool_call_texto). Solo se acepta si el
+            # nombre corresponde a una herramienta real — si no, se trata
+            # como texto normal de respuesta (comportamiento sin cambios).
+            parseo = _intentar_parsear_tool_call_texto(respuesta.message.content or "")
+            if parseo and parseo[0] in TOOL_REGISTRY:
+                nombre, args = parseo
 
+        if nombre is not None:
             entrada = TOOL_REGISTRY.get(nombre, {})
             es_destructiva = isinstance(entrada, dict) and entrada.get("destructiva", False)
 
