@@ -16,6 +16,7 @@ Estrategia de importación:
   directos de sus módulos sin subprocess ni instalación de paquetes.
 """
 
+import inspect
 import sys
 from pathlib import Path
 
@@ -114,6 +115,23 @@ TOOL_REGISTRY: dict = {
     "notas_listar": notas_listar,
     "resumen_dia": resumen_dia,
 }
+
+# ── Ejecutor seguro ────────────────────────────────────────────────────────────
+
+def ejecutar_herramienta(nombre: str, args: dict) -> dict:
+    """Llama la herramienta `nombre` filtrando args que no acepta.
+
+    El modelo a veces alucina argumentos de otras herramientas (p.ej. manda
+    `mostrar_todas` a `monitor_sistema`). Filtrar con inspect evita el
+    TypeError y hace que el loop de C.2 también sea robusto.
+    """
+    if nombre not in TOOL_REGISTRY:
+        return {"error": f"Herramienta desconocida: '{nombre}'"}
+
+    fn = TOOL_REGISTRY[nombre]
+    params_validos = inspect.signature(fn).parameters
+    args_filtrados = {k: v for k, v in args.items() if k in params_validos}
+    return fn(**args_filtrados)
 
 # ── Definiciones JSON-schema para ollama.chat(tools=[...]) ────────────────────
 
