@@ -35,7 +35,7 @@ sesion_actual_id    = None   # ID de la sesión visible en el chat
 historial           = []     # Mensajes de la sesión activa (lo que recibe Ollama)
 botones_sesion      = {}     # {sesion_id: CTkButton} para el sidebar
 _burbuja_actual = None   # True mientras hay streaming en curso, None si no
-_MARCA_STREAM   = "stream_inicio"  # Mark en CTkTextbox: delimita el inicio del bloque en streaming
+_largo_stream   = 0      # Nº de caracteres del bloque en streaming actualmente insertado
 _hay_mensajes   = False  # False solo al inicio de sesión; evita leer el textbox para saber si está vacío
 
 cancelar_generacion = threading.Event()
@@ -419,38 +419,47 @@ def mostrar_mensaje(remitente, texto):
     crear_burbuja(remitente, texto)
 
 def iniciar_mensaje_streaming():
-    global _burbuja_actual, _hay_mensajes
+    global _burbuja_actual, _hay_mensajes, _largo_stream
     tb = frame_mensajes._textbox
     tb.configure(state="normal")
     if _hay_mensajes:
         tb.insert("end", "\n\n")
-    tb.insert("end", "…", "asistente")
-    # Mark se coloca DESPUÉS de insertar "…", así end-1c apunta al "…"
-    # y no al segundo \n del separador. De lo contrario delete(MARK,"end")
-    # se lleva el \n junto con el placeholder, dejando un solo salto.
-    inicio = tb.index("end-1c")
-    tb.mark_set(_MARCA_STREAM, inicio)
-    tb.mark_gravity(_MARCA_STREAM, "left")
+    placeholder = "…"
+    tb.insert("end", placeholder, "asistente")
     tb.configure(state="disabled")
     _burbuja_actual = True
     _hay_mensajes   = True
+    _largo_stream   = len(placeholder)
     _scroll_al_fondo()
 
 def actualizar_mensaje_streaming(texto):
+    """Reemplaza el bloque en streaming por `texto` sin tocar el separador previo.
+
+    No usa marks: tk.Text trata "end" como una posición un carácter más allá
+    del contenido real (mantiene un newline final implícito), así que
+    "end-Nc" para borrar N caracteres queda desfasado por uno y se come un
+    carácter de más (se verificó empíricamente). Referenciar todo desde
+    "end-1c" — el final real del contenido — evita ese desfase, tanto al
+    borrar el bloque anterior como al insertar el nuevo.
+    """
+    global _largo_stream
     if _burbuja_actual:
         tb = frame_mensajes._textbox
         tb.configure(state="normal")
-        tb.delete(_MARCA_STREAM, "end")
-        tb.insert(_MARCA_STREAM, texto, "asistente")
+        if _largo_stream:
+            tb.delete(f"end-1c-{_largo_stream}c", "end-1c")
+        tb.insert("end", texto, "asistente")
         tb.configure(state="disabled")
+        _largo_stream = len(texto)
         _scroll_al_fondo()
 
 def limpiar_chat():
-    global _burbuja_actual, _hay_mensajes
+    global _burbuja_actual, _hay_mensajes, _largo_stream
     tb = frame_mensajes._textbox
     tb.configure(state="normal")
     tb.delete("1.0", "end")
     tb.configure(state="disabled")
+    _largo_stream = 0
     _burbuja_actual = None
     _hay_mensajes   = False
 
