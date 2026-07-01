@@ -351,7 +351,7 @@ def llamar_modelo(mensaje_usuario):
 
         # ── Primera llamada: ¿el modelo quiere usar una herramienta? ──────────
         respuesta = ollama.chat(
-            model="llama3.2:3b",
+            model="qwen3:14b",
             messages=mensajes,
             tools=TOOLS,
         )
@@ -421,7 +421,7 @@ def llamar_modelo(mensaje_usuario):
             # ── Segunda llamada: respuesta final en streaming, sintetizando
             #    los resultados de TODAS las tool-calls procesadas ──────────
             stream = ollama.chat(
-                model="llama3.2:3b",
+                model="qwen3:14b",
                 messages=mensajes,
                 stream=True,
             )
@@ -503,7 +503,7 @@ def iniciar_mensaje_streaming():
     tb.configure(state="normal")
     if _hay_mensajes:
         tb.insert("end", "\n\n")
-    placeholder = "…"
+    placeholder = "Ascam está pensando…"
     tb.insert("end", placeholder, "asistente")
     tb.configure(state="disabled")
     _burbuja_actual = True
