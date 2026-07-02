@@ -30,6 +30,21 @@ También puedes completar o borrar notas, organizar carpetas y programar tareas 
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memoria.db")
 
+# ── Configuración del modelo (fase de optimización post-C.4, medida en bench) ──
+MODELO = "qwen3:14b"
+
+# Ollama descarga el modelo tras 5 min de inactividad y el siguiente turno paga
+# el arranque en frío completo (medido: 408s frío vs 80s caliente). 30 min de
+# retención cubren pausas normales de conversación; el costo es mantener los
+# ~10 GB del modelo en RAM mientras tanto.
+KEEP_ALIVE = "30m"
+
+# El prompt base (system + 8 tools) ya ocupa ~1150 tokens y el default de
+# Ollama es 4096: una sesión larga truncaría el contexto por el principio,
+# perdiendo system prompt y definiciones de tools SIN ningún aviso. 8192 se
+# midió sin costo de latencia en régimen estable (81.4s vs 79.5s, ruido).
+OPCIONES_MODELO = {"num_ctx": 8192}
+
 # Variables globales de estado
 sesion_actual_id    = None   # ID de la sesión visible en el chat
 historial           = []     # Mensajes de la sesión activa (lo que recibe Ollama)
@@ -350,10 +365,15 @@ def llamar_modelo(mensaje_usuario):
         ventana.after(0, iniciar_mensaje_streaming)
 
         # ── Primera llamada: ¿el modelo quiere usar una herramienta? ──────────
+        # Esta llamada DECIDE (elegir herramienta o responder) y conserva su
+        # thinking completo: es el mecanismo de confiabilidad por el que se
+        # eligió qwen3:14b en C.4. No desactivar el thinking aquí.
         respuesta = ollama.chat(
-            model="qwen3:14b",
+            model=MODELO,
             messages=mensajes,
             tools=TOOLS,
+            keep_alive=KEEP_ALIVE,
+            options=OPCIONES_MODELO,
         )
 
         tool_calls_nativas = respuesta.message.tool_calls or []
@@ -420,10 +440,17 @@ def llamar_modelo(mensaje_usuario):
 
             # ── Segunda llamada: respuesta final en streaming, sintetizando
             #    los resultados de TODAS las tool-calls procesadas ──────────
+            # think=False: esta llamada no toma ninguna decisión — solo redacta
+            # en prosa los resultados que las herramientas ya devolvieron.
+            # Medido: 250s → 77s por turno con herramienta, misma calidad de
+            # redacción. El thinking de la llamada de decisión queda intacto.
             stream = ollama.chat(
-                model="qwen3:14b",
+                model=MODELO,
                 messages=mensajes,
                 stream=True,
+                think=False,
+                keep_alive=KEEP_ALIVE,
+                options=OPCIONES_MODELO,
             )
 
             texto_completo = ""
