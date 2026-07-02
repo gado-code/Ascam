@@ -455,3 +455,15 @@ TOOLS: list = [
         },
     },
 ]
+
+# ── Fase D — Integraciones con herramientas locales ───────────────────────────
+#
+# Cada integración vive en su propio módulo (centro-comando aquí arriba,
+# Obsidian en herramientas_obsidian.py) y aporta su registro y sus schemas,
+# que se fusionan en TOOL_REGISTRY/TOOLS. asistente.py y ejecutar_herramienta()
+# no distinguen de dónde viene cada herramienta.
+
+from herramientas_obsidian import OBSIDIAN_TOOL_REGISTRY, OBSIDIAN_TOOLS
+
+TOOL_REGISTRY.update(OBSIDIAN_TOOL_REGISTRY)
+TOOLS.extend(OBSIDIAN_TOOLS)

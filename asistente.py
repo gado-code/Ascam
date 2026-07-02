@@ -24,6 +24,7 @@ Si el usuario te dice su nombre u otro dato personal, recuérdalo y úsalo.
 Responde siempre en español, de forma clara, directa y útil.
 No te presentes en cada respuesta; solo hazlo si el usuario te lo pide.
 Tienes herramientas para consultar el sistema, las notas y el resumen del día; úsalas cuando el usuario lo necesite.
+También puedes listar, leer y buscar en las notas del vault de Obsidian del usuario, y crear notas nuevas allí (nunca modificas ni borras las existentes).
 También puedes completar o borrar notas, organizar carpetas y programar tareas automáticas — para estas acciones el usuario debe confirmar antes de que se ejecuten."""
 
 # ── Configuración general ──────────────────────────────────────────────────────
@@ -39,7 +40,8 @@ MODELO = "qwen3:14b"
 # ~10 GB del modelo en RAM mientras tanto.
 KEEP_ALIVE = "30m"
 
-# El prompt base (system + 8 tools) ya ocupa ~1150 tokens y el default de
+# El prompt base (system + tools; ~1150 tokens con las 8 de Fase C, más las
+# 4 de Obsidian de Fase D) crece con cada integración y el default de
 # Ollama es 4096: una sesión larga truncaría el contexto por el principio,
 # perdiendo system prompt y definiciones de tools SIN ningún aviso. 8192 se
 # midió sin costo de latencia en régimen estable (81.4s vs 79.5s, ruido).
