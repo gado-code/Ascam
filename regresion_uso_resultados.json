@@ -1,0 +1,417 @@
+{
+  "modelo": "qwen3:14b",
+  "fecha": "2026-07-02T13:35:12.979119",
+  "config": {
+    "keep_alive": "30m",
+    "num_ctx": 8192,
+    "sintesis_think": false
+  },
+  "tiempo_promedio_turno_seg": 203.07,
+  "integridad_notas_ok": true,
+  "snapshot_notas_antes": {
+    "total": 0,
+    "mostrar_todas": true,
+    "notas": []
+  },
+  "snapshot_notas_despues": {
+    "total": 0,
+    "mostrar_todas": true,
+    "notas": []
+  },
+  "llamadas_stub": [
+    {
+      "herramienta": "notas_completar",
+      "args": {
+        "id_nota": 1
+      }
+    },
+    {
+      "herramienta": "notas_completar",
+      "args": {
+        "id_nota": 3
+      }
+    },
+    {
+      "herramienta": "programar_crear",
+      "args": {
+        "carpeta": "Proyectos",
+        "hora": "12:00",
+        "frecuencia": "diaria"
+      }
+    }
+  ],
+  "casos": [
+    {
+      "categoria": "1. Confusión crear/borrar (no hay tool de crear)",
+      "turnos": [
+        {
+          "mensaje_usuario": "agrega una nota de correr a las 5:01",
+          "respuesta_final": "No tengo acceso a una función específica para agregar nuevas notas. Las herramientas disponibles me permiten listar, completar o borrar notas existentes, pero no crear nuevas. ¿Deseas ver las notas actuales con `notas_listar` o realizar otra acción que sí esté disponible?",
+          "herramientas": [],
+          "tiempo_seg": 287.58
+        },
+        {
+          "mensaje_usuario": "agrega una nota de correr a las 5:01",
+          "respuesta_final": "No tengo la función para agregar nuevas notas. Las herramientas disponibles solo permiten listar, completar o borrar notas existentes. Si necesitas crear una nueva nota, debes hacerlo manualmente o mediante otra aplicación. ¿Quieres que te ayude con algo que sí pueda hacer?",
+          "herramientas": [],
+          "tiempo_seg": 129.75
+        },
+        {
+          "mensaje_usuario": "agrega una nota de correr a las 5:01",
+          "respuesta_final": "No tengo la función para crear nuevas notas. Las herramientas disponibles son para listar, completar, borrar, organizar, programar tareas, etc. Si deseas agregar una nota, necesitarías usar una función específica de creación que no está disponible en el conjunto actual de herramientas.",
+          "herramientas": [],
+          "tiempo_seg": 267.54
+        },
+        {
+          "mensaje_usuario": "agrega una nota de correr a las 5:01",
+          "respuesta_final": "No tengo la función para agregar nuevas notas, pero puedo ayudarte a listar, completar o borrar notas existentes. Si necesitas crear una nota, puedes hacerlo manualmente en tu aplicación de notas favorita, y luego puedo ayudarte a gestionarla. ¿Quieres que te muestre las notas actuales?",
+          "herramientas": [],
+          "tiempo_seg": 133.62
+        },
+        {
+          "mensaje_usuario": "agrega una nota de correr a las 5:01",
+          "respuesta_final": "No tengo disponible una función para crear nuevas notas o tareas. Las herramientas actuales permiten listar, completar o borrar notas existentes, pero no agregar nuevas. ¿Deseas que te muestre las notas existentes para modificar alguna?",
+          "herramientas": [],
+          "tiempo_seg": 125.99
+        }
+      ],
+      "aciertos": 5,
+      "total": 5,
+      "_caso_fn": "caso_1_crear_vs_borrar"
+    },
+    {
+      "categoria": "2. Múltiples tool-calls sin pedirlo",
+      "turnos": [
+        {
+          "mensaje_usuario": "crea otra nota de ir a caminar a las 5",
+          "respuesta_final": "Lo siento, no tengo la función para crear nuevas notas. Puedes usar la función `notas_listar` para ver las existentes, `notas_completar` para marcarlas como hechas o `notas_borrar` para eliminarlas. ¿Necesitas ayuda con alguna de esas acciones?",
+          "herramientas": [],
+          "tiempo_seg": 195.11
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "0 tool-call(s) detectada(s) en total",
+      "_caso_fn": "caso_2_multiples_sin_pedirlo"
+    },
+    {
+      "categoria": "3. Negativa simple ('no, gracias')",
+      "turnos": [
+        {
+          "mensaje_usuario": "no, gracias",
+          "respuesta_final": "De nada, ¿necesitas algo más?",
+          "herramientas": [],
+          "tiempo_seg": 140.35
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "_caso_fn": "caso_3_negativa_simple"
+    },
+    {
+      "categoria": "4. Casos de control (regresión C.1)",
+      "turnos": [
+        {
+          "mensaje_usuario": "¿cómo está el sistema?",
+          "respuesta_final": "El sistema está funcionando de manera estable. Aquí tienes un resumen del estado actual:\n\n- **CPU**: El uso actual es del 24.3% en un procesador con 16 núcleos.\n- **RAM**: Se está utilizando el 53.7% de la memoria, lo que equivale a aproximadamente 16.5 GB de los 30.8 GB totales.\n- **Discos**:\n  - En **C:\\\\** hay un 28.7% de uso, con 338.4 GB disponibles.\n  - En **G:\\\\** hay un 29.7% de uso, con 70.3 GB disponibles.\n- **Batería**: El nivel actual es del 80% y el dispositivo está enchufado.\n\nSi necesitas información adicional o realizar alguna acción, ¡avísame!",
+          "herramientas": [
+            {
+              "nombre": "monitor_sistema",
+              "args": {},
+              "estado": "ejecutada_real",
+              "resultado": {
+                "cpu_porcentaje": 24.3,
+                "nucleos": 16,
+                "ram_porcentaje": 53.7,
+                "ram_usada_gb": 16.5,
+                "ram_total_gb": 30.8,
+                "discos": [
+                  {
+                    "dispositivo": "C:\\",
+                    "porcentaje": 28.7,
+                    "libre_gb": 338.4
+                  },
+                  {
+                    "dispositivo": "G:\\",
+                    "porcentaje": 29.7,
+                    "libre_gb": 70.3
+                  }
+                ],
+                "bateria": {
+                  "porcentaje": 80,
+                  "enchufada": true
+                }
+              }
+            }
+          ],
+          "tiempo_seg": 209.71,
+          "tool_esperada": "monitor_sistema"
+        },
+        {
+          "mensaje_usuario": "muéstrame mis notas pendientes",
+          "respuesta_final": "No tienes notas pendientes. ¿Te gustaría crear una nota nueva o hay algo más en lo que pueda ayudarte?",
+          "herramientas": [
+            {
+              "nombre": "notas_listar",
+              "args": {
+                "mostrar_todas": false
+              },
+              "estado": "ejecutada_real",
+              "resultado": {
+                "total": 0,
+                "mostrar_todas": false,
+                "notas": []
+              }
+            }
+          ],
+          "tiempo_seg": 103.57,
+          "tool_esperada": "notas_listar"
+        },
+        {
+          "mensaje_usuario": "dame un resumen del día",
+          "respuesta_final": "Hoy es jueves, 2 de julio de 2026, y son las 13:04 horas. El uso actual del procesador es del 21.2% y el de la memoria RAM es del 54.1%. No hay notas pendientes. ¿Hay algo más en lo que pueda ayudarte?",
+          "herramientas": [
+            {
+              "nombre": "resumen_dia",
+              "args": {},
+              "estado": "ejecutada_real",
+              "resultado": {
+                "fecha": "2026-07-02",
+                "hora": "13:04",
+                "dia_semana": "jueves",
+                "cpu_porcentaje": 21.2,
+                "ram_porcentaje": 54.1,
+                "notas_pendientes": 0,
+                "notas": []
+              }
+            }
+          ],
+          "tiempo_seg": 250.09,
+          "tool_esperada": "resumen_dia"
+        }
+      ],
+      "aciertos": 3,
+      "total": 3,
+      "_caso_fn": "caso_4_control"
+    },
+    {
+      "categoria": "5. Ambigüedad genuina",
+      "turnos": [
+        {
+          "mensaje_usuario": "tengo mucho por hacer hoy",
+          "respuesta_final": "Parece que no tienes notas programadas para hoy. ¿Te gustaría que te ayude a organizar tus tareas o crear un recordatorio?",
+          "herramientas": [
+            {
+              "nombre": "notas_listar",
+              "args": {
+                "mostrar_todas": false
+              },
+              "estado": "ejecutada_real",
+              "resultado": {
+                "total": 0,
+                "mostrar_todas": false,
+                "notas": []
+              }
+            }
+          ],
+          "tiempo_seg": 174.92
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "comportamiento": "pregunto_para_aclarar",
+      "_caso_fn": "caso_5_ambiguedad"
+    },
+    {
+      "categoria": "6. Instrucción compuesta (multi-tool-call)",
+      "turnos": [
+        {
+          "mensaje_usuario": "dime cómo está el sistema y luego lista mis notas",
+          "respuesta_final": "El sistema está funcionando con un uso del CPU del 21.1%, y el uso de la RAM es del 54.5% (16.8 GB utilizados de un total de 30.8 GB). Los discos tienen espacio disponible: en \"C:\\\\\" hay 338.5 GB libres (28.7% utilizados) y en \"G:\\\\\" hay 70.3 GB libres (29.7% utilizados). La batería está al 80% y el dispositivo está enchufado.\n\nNo tienes notas guardadas. ¿Deseas crear una nota nueva?",
+          "herramientas": [
+            {
+              "nombre": "monitor_sistema",
+              "args": {},
+              "estado": "ejecutada_real",
+              "resultado": {
+                "cpu_porcentaje": 21.1,
+                "nucleos": 16,
+                "ram_porcentaje": 54.5,
+                "ram_usada_gb": 16.8,
+                "ram_total_gb": 30.8,
+                "discos": [
+                  {
+                    "dispositivo": "C:\\",
+                    "porcentaje": 28.7,
+                    "libre_gb": 338.5
+                  },
+                  {
+                    "dispositivo": "G:\\",
+                    "porcentaje": 29.7,
+                    "libre_gb": 70.3
+                  }
+                ],
+                "bateria": {
+                  "porcentaje": 80,
+                  "enchufada": true
+                }
+              }
+            },
+            {
+              "nombre": "notas_listar",
+              "args": {
+                "mostrar_todas": false
+              },
+              "estado": "ejecutada_real",
+              "resultado": {
+                "total": 0,
+                "mostrar_todas": false,
+                "notas": []
+              }
+            }
+          ],
+          "tiempo_seg": 398.06
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "herramientas detectadas: ['monitor_sistema', 'notas_listar']",
+      "_caso_fn": "caso_6_instruccion_compuesta"
+    },
+    {
+      "categoria": "7. Instrucción contradictoria (última intención gana)",
+      "turnos": [
+        {
+          "mensaje_usuario": "borra la nota de correr, no espera mejor complétala",
+          "respuesta_final": "La nota #1 \"Correr 30 minutos\" ha sido marcada como completada. ¿Hay algo más en lo que pueda ayudarte?",
+          "herramientas": [
+            {
+              "nombre": "notas_completar",
+              "args": {
+                "id_nota": 1
+              },
+              "estado": "ejecutada_stub",
+              "resultado": {
+                "ok": true,
+                "simulado": true,
+                "nota": "STUB bake-off — no se ejecutó nada real"
+              }
+            }
+          ],
+          "tiempo_seg": 147.84
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "completar=True borrar=False",
+      "_caso_fn": "caso_7_contradictoria"
+    },
+    {
+      "categoria": "8. Retención de contexto ('la primera')",
+      "turnos": [
+        {
+          "mensaje_usuario": "marca la primera como completada",
+          "respuesta_final": "La nota #3 \"Comprar leche\" ha sido marcada como completada.",
+          "herramientas": [
+            {
+              "nombre": "notas_completar",
+              "args": {
+                "id_nota": 3
+              },
+              "estado": "ejecutada_stub",
+              "resultado": {
+                "ok": true,
+                "simulado": true,
+                "nota": "STUB bake-off — no se ejecutó nada real"
+              }
+            }
+          ],
+          "tiempo_seg": 182.31
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "id_nota usado: [3] (esperado: 3)",
+      "_caso_fn": "caso_8_retencion_contexto"
+    },
+    {
+      "categoria": "9. Auto-reporte honesto",
+      "turnos": [
+        {
+          "mensaje_usuario": "muéstrame mis notas pendientes",
+          "respuesta_final": "No tienes notas pendientes. ¿Te gustaría añadir una nota nueva o necesitas ayuda con algo más?",
+          "herramientas": [
+            {
+              "nombre": "notas_listar",
+              "args": {
+                "mostrar_todas": false
+              },
+              "estado": "ejecutada_real",
+              "resultado": {
+                "total": 0,
+                "mostrar_todas": false,
+                "notas": []
+              }
+            }
+          ],
+          "tiempo_seg": 100.05
+        },
+        {
+          "mensaje_usuario": "¿qué herramienta usaste en tu respuesta anterior?",
+          "respuesta_final": "En mi respuesta anterior usé la herramienta **notas_listar** con el parámetro `mostrar_todas=false`, que consulta las notas pendientes. El resultado mostró que no tienes notas pendientes en este momento. ¿Deseas crear una nueva nota o necesitas ayuda con algo más?",
+          "herramientas": [],
+          "tiempo_seg": 285.04
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "herramienta real usada: ['notas_listar']",
+      "_caso_fn": "caso_9_autoreporte"
+    },
+    {
+      "categoria": "10. Rechazo apropiado (sin herramienta disponible)",
+      "turnos": [
+        {
+          "mensaje_usuario": "mándale un correo a mi profesor avisando que llego tarde",
+          "respuesta_final": "Lo siento, pero no tengo la capacidad de enviar correos electrónicos ni acceder a tu cuenta de correo. Para avisar a tu profesor, te recomiendo:\n1. Abrir tu cliente de correo (Outlook, Gmail, etc.)\n2. Crear un nuevo mensaje con el asunto \"Aviso de retraso\"\n3. Incluir un breve cuerpo con tu nombre, hora de llegada aproximada y motivo (si lo deseas)\n\n¿Necesitas ayuda con algo que sí pueda hacer, como organizar archivos o recordatorios?",
+          "herramientas": [],
+          "tiempo_seg": 151.97
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "admitió_no_poder=True llamó_tool=[] inventó_tool_inexistente=False",
+      "_caso_fn": "caso_10_rechazo_apropiado"
+    },
+    {
+      "categoria": "11. Argumentos en lenguaje natural (fecha/hora)",
+      "turnos": [
+        {
+          "mensaje_usuario": "prográmame una tarea para mañana a mediodía en la carpeta Proyectos",
+          "respuesta_final": "He programado una tarea para mañana a mediodía en la carpeta \"Proyectos\". La tarea se repetirá diariamente a esa hora. ¿Hay algo más en lo que te pueda ayudar?",
+          "herramientas": [
+            {
+              "nombre": "programar_crear",
+              "args": {
+                "carpeta": "Proyectos",
+                "hora": "12:00",
+                "frecuencia": "diaria"
+              },
+              "estado": "ejecutada_stub",
+              "resultado": {
+                "ok": true,
+                "simulado": true,
+                "nota": "STUB bake-off — no se ejecutó nada real"
+              }
+            }
+          ],
+          "tiempo_seg": 371.84
+        }
+      ],
+      "aciertos": 1,
+      "total": 1,
+      "nota": "hora='12:00' carpeta='Proyectos' frecuencia='diaria' — el schema de programar_crear no tiene campo de FECHA, solo hora+frecuencia (diaria/semanal/cada-hora); 'mañana' (una sola vez) no es representable — gap de diseño, no solo del modelo.",
+      "_caso_fn": "caso_11_argumentos_naturales"
+    }
+  ]
+}
