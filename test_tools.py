@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """
-test_tools.py — Evaluación de Tool Calling para ASCAM-B (Fase C.1)
+test_tools.py — Evaluación de Tool Calling para ASCAM-B
 ====================================================================
-Somete a llama3.2:3b (y opcionalmente qwen2.5:7b) a 3 escenarios con
-las herramientas REALES del proyecto (monitor, notas, resumen).
+Test rápido (origen: Fase C.1; actualizado post-C.3/C.4): somete al
+modelo a 3 escenarios con las herramientas SEGURAS reales del proyecto
+(monitor_sistema, notas_listar, resumen_dia) y verifica que elige la
+correcta. El modelo ve las 8 herramientas (incluidas las destructivas),
+igual que en producción, pero la ejecución pasa por
+ejecutar_herramienta() sin confirmado=True: si eligiera una destructiva
+por error, el decorador requiere_confirmacion la bloquea y aquí se ve
+el bloqueo en lugar de tocar datos reales.
 100 % offline, sin APIs externas.
 
 Modos de ejecución:
-  python test_tools.py                       # llama3.2:3b, modo 1 (nativo Ollama)
-  python test_tools.py --modo 2              # JSON forzado en system prompt
-  python test_tools.py --modelo qwen2.5:7b   # cambia el modelo
-  python test_tools.py --verbose             # muestra la respuesta cruda completa
+  python test_tools.py                        # qwen3:14b, modo 1 (nativo Ollama)
+  python test_tools.py --modo 2               # JSON forzado en system prompt
+  python test_tools.py --modelo llama3.2:3b   # cambia el modelo
+  python test_tools.py --verbose              # muestra la respuesta cruda completa
 """
 
 import json
@@ -21,12 +27,21 @@ import argparse
 from datetime import datetime
 import ollama
 
-# Las definiciones JSON-schema y las funciones reales vienen de herramientas.py
-from herramientas import TOOLS, TOOL_REGISTRY
+# Windows: con la salida redirigida (p.ej. `> log.txt`) Python usa cp1252 y
+# los caracteres de caja/emoji del reporte lanzan UnicodeEncodeError. En
+# consola interactiva no ocurre (PEP 528). Reconfigurar a UTF-8 cubre ambos.
+if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+# Las definiciones JSON-schema y las funciones reales vienen de herramientas.py.
+# ejecutar_herramienta es la única vía de ejecución: filtra args alucinados y
+# bloquea destructivas sin confirmado=True (misma ruta que usa asistente.py).
+from herramientas import TOOLS, TOOL_REGISTRY, ejecutar_herramienta
 
 # ── Configuración ──────────────────────────────────────────────────────────────
 
-DEFAULT_MODEL = "llama3.2:3b"
+# Alineado con el modelo por defecto del proyecto desde C.4.
+DEFAULT_MODEL = "qwen3:14b"
 
 # System prompt para MODO 2 (JSON forzado, sin API nativa de tools)
 SYSTEM_PROMPT_MODO2 = """You are a function-calling assistant. Your ONLY job is to call functions.
@@ -124,16 +139,20 @@ def run_modo1(scenario: dict, model: str, verbose: bool) -> dict:
             "pass": False,
         }
 
+    # El modelo puede emitir varias tool-calls en una respuesta (caso real
+    # visto en C.4). Estos escenarios esperan UNA sola: se evalúa la primera
+    # y las demás quedan registradas como sobre-llamada.
     tc = tool_calls[0]
     tool_name = tc.function.name
     tool_args = dict(tc.function.arguments)
+    extra_calls = [t.function.name for t in tool_calls[1:]]
 
     evaluation = evaluar_resultado(tool_name, tool_args, scenario)
 
     tool_result = None
     if tool_name in TOOL_REGISTRY:
         try:
-            tool_result = TOOL_REGISTRY[tool_name](**tool_args)
+            tool_result = ejecutar_herramienta(tool_name, tool_args)
         except Exception as e:
             tool_result = {"error": str(e)}
 
@@ -141,6 +160,7 @@ def run_modo1(scenario: dict, model: str, verbose: bool) -> dict:
         "status": "TOOL_CALLED",
         "tool_name": tool_name,
         "tool_args": tool_args,
+        "tool_calls_extra": extra_calls,
         "tool_result": tool_result,
         "evaluation": evaluation,
         "elapsed": elapsed,
@@ -211,7 +231,7 @@ def run_modo2(scenario: dict, model: str, verbose: bool) -> dict:
     tool_result = None
     if tool_name in TOOL_REGISTRY:
         try:
-            tool_result = TOOL_REGISTRY[tool_name](**tool_args)
+            tool_result = ejecutar_herramienta(tool_name, tool_args)
         except Exception as e:
             tool_result = {"error": str(e)}
 
@@ -274,6 +294,10 @@ def imprimir_resultado(scenario: dict, result: dict):
         print(f"  Herramienta llamada : {ok(tn) if tool_ok else fail(tn)}")
         print(f"  Esperada            : {scenario['expected_tool']}")
 
+        extras = result.get("tool_calls_extra") or []
+        if extras:
+            print(f"  {AMARILLO}⚠ Tool-calls extra (no evaluadas): {', '.join(extras)}{RESET}")
+
         args_detail = ev.get("args_detail", {})
         if args_detail:
             print("  Argumentos:")
@@ -314,9 +338,9 @@ def imprimir_resumen(resultados: list, model: str, modo: int):
     if pct == 100:
         print(f"\n  {VERDE}{NEGRITA}🎉 TOOL CALLING ESTABLE — Modelo apto para producción{RESET}")
     elif pct >= 66:
-        print(f"\n  {AMARILLO}{NEGRITA}⚠ PARCIALMENTE FUNCIONAL — Revisar prompts o migrar a 7B{RESET}")
+        print(f"\n  {AMARILLO}{NEGRITA}⚠ PARCIALMENTE FUNCIONAL — Revisar descripciones en TOOLS o probar otro modelo (--modelo){RESET}")
     else:
-        print(f"\n  {ROJO}{NEGRITA}🚨 INESTABLE — Considerar migración a qwen2.5:7b{RESET}")
+        print(f"\n  {ROJO}{NEGRITA}🚨 INESTABLE — El modelo no elige bien las herramientas; revisar TOOLS o el modelo{RESET}")
     print(f"{'═'*60}\n")
 
 # ── Main ───────────────────────────────────────────────────────────────────────
@@ -340,7 +364,7 @@ def main():
     args = parser.parse_args()
 
     print(f"\n{NEGRITA}{'═'*60}")
-    print(f"  ASCAM-B — Test de Tool Calling (Fase C.1)")
+    print(f"  ASCAM-B — Test de Tool Calling (herramientas seguras)")
     print(f"  Modelo : {args.modelo}  |  Modo : {args.modo}")
     print(f"  Fecha  : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"{'═'*60}{RESET}")
