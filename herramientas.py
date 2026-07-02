@@ -277,6 +277,11 @@ def ejecutar_herramienta(nombre: str, args: dict, *, confirmado: bool = False) -
         return fn(**args_filtrados)
     except PermissionError as e:
         return {"error": str(e), "bloqueado_por_seguridad": True}
+    except Exception as e:
+        # Una herramienta que falla (import roto, psutil, disco, etc.) no debe
+        # tumbar el turno completo: se devuelve como resultado y el modelo
+        # se lo explica al usuario en la síntesis.
+        return {"error": f"La herramienta '{nombre}' falló: {e}"}
 
 # ── Definiciones JSON-schema para ollama.chat(tools=[...]) ────────────────────
 

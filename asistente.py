@@ -357,12 +357,17 @@ def llamar_modelo(mensaje_usuario):
 
     cancelar_generacion.clear()
 
-    historial.append({"role": "user", "content": mensaje_usuario})
-    insertar_mensaje(sesion_actual_id, "user", mensaje_usuario)
-
     try:
-        mensajes = [{"role": "system", "content": SYSTEM_PROMPT}] + historial
+        # La burbuja de streaming se crea ANTES que nada: cualquier error
+        # posterior (incluida la DB) tiene dónde mostrarse en el chat.
         ventana.after(0, iniciar_mensaje_streaming)
+
+        # Dentro del try: si la DB falla aquí, el hilo moriría sin pasar por
+        # finally y la UI quedaría bloqueada en modo "generando" para siempre.
+        historial.append({"role": "user", "content": mensaje_usuario})
+        insertar_mensaje(sesion_actual_id, "user", mensaje_usuario)
+
+        mensajes = [{"role": "system", "content": SYSTEM_PROMPT}] + historial
 
         # ── Primera llamada: ¿el modelo quiere usar una herramienta? ──────────
         # Esta llamada DECIDE (elegir herramienta o responder) y conserva su
@@ -375,6 +380,14 @@ def llamar_modelo(mensaje_usuario):
             keep_alive=KEEP_ALIVE,
             options=OPCIONES_MODELO,
         )
+
+        # La primera llamada es bloqueante y no se puede abortar a mitad, pero
+        # si el usuario pulsó Detener mientras tanto, el turno se corta AQUÍ:
+        # sin ejecutar herramientas ni abrir diálogos de confirmación después
+        # de que pidió parar.
+        if cancelar_generacion.is_set():
+            ventana.after(0, actualizar_mensaje_streaming, "(Generación detenida)")
+            return
 
         tool_calls_nativas = respuesta.message.tool_calls or []
 
@@ -457,9 +470,16 @@ def llamar_modelo(mensaje_usuario):
             for chunk in stream:
                 if cancelar_generacion.is_set():
                     break
-                token = chunk["message"]["content"]
+                token = chunk["message"]["content"] or ""
                 texto_completo += token
                 ventana.after(0, actualizar_mensaje_streaming, texto_completo)
+
+            if not texto_completo:
+                # Sin esto, el último estado ("⚙ Consultando…") quedaría
+                # congelado en el chat como si la app siguiera trabajando.
+                aviso = ("(Generación detenida)" if cancelar_generacion.is_set()
+                         else "(El modelo no devolvió respuesta)")
+                ventana.after(0, actualizar_mensaje_streaming, aviso)
 
             if not cancelar_generacion.is_set() and texto_completo:
                 historial.append({
@@ -477,14 +497,28 @@ def llamar_modelo(mensaje_usuario):
 
         else:
             texto_directo = respuesta.message.content or ""
-            ventana.after(0, actualizar_mensaje_streaming, texto_directo)
+            ventana.after(0, actualizar_mensaje_streaming,
+                          texto_directo or "(El modelo no devolvió respuesta)")
 
             if texto_directo:
                 historial.append({"role": "assistant", "content": texto_directo})
                 insertar_mensaje(sesion_actual_id, "assistant", texto_directo)
 
     except Exception as e:
-        ventana.after(0, mostrar_mensaje, "Error", f"No se pudo conectar con Ollama: {e}")
+        # Reemplaza el bloque en streaming (si no, "Ascam está pensando…"
+        # quedaría congelado en el chat además del mensaje de error).
+        # Distinguir "Ollama no está corriendo" del resto: antes TODO error
+        # se reportaba como "No se pudo conectar con Ollama", aunque fuera
+        # un fallo del modelo, de una herramienta o de la base de datos.
+        detalle = str(e)
+        if isinstance(e, ConnectionError) or "connect" in detalle.lower():
+            aviso = ("⚠ No se pudo conectar con Ollama.\n"
+                     "Verifica que Ollama esté abierto (icono en la bandeja "
+                     "o ejecuta 'ollama serve') y vuelve a intentarlo.")
+        else:
+            aviso = ("⚠ Ocurrió un error procesando tu mensaje. "
+                     f"Puedes volver a intentarlo.\nDetalle técnico: {detalle}")
+        ventana.after(0, actualizar_mensaje_streaming, aviso)
 
     finally:
         ventana.after(0, finalizar_modo_generando)
@@ -524,8 +558,21 @@ def crear_burbuja(remitente, texto):
 def mostrar_mensaje(remitente, texto):
     crear_burbuja(remitente, texto)
 
+# La primera llamada al modelo es bloqueante y puede tardar minutos (más aún
+# en frío). Un placeholder estático parece una app colgada: estos puntos
+# suspensivos animados son la señal de vida hasta que llega el primer estado
+# o token real, momento en el que actualizar_mensaje_streaming corta la
+# animación.
+_animando_pensando = False
+
+def _animar_pensando(n_puntos=1):
+    if not (_animando_pensando and _burbuja_actual):
+        return
+    _reemplazar_bloque_stream("Ascam está pensando" + "." * n_puntos)
+    ventana.after(500, _animar_pensando, (n_puntos % 3) + 1)
+
 def iniciar_mensaje_streaming():
-    global _burbuja_actual, _hay_mensajes, _largo_stream
+    global _burbuja_actual, _hay_mensajes, _largo_stream, _animando_pensando
     tb = frame_mensajes._textbox
     tb.configure(state="normal")
     if _hay_mensajes:
@@ -536,9 +583,11 @@ def iniciar_mensaje_streaming():
     _burbuja_actual = True
     _hay_mensajes   = True
     _largo_stream   = len(placeholder)
+    _animando_pensando = True
+    ventana.after(500, _animar_pensando)
     _scroll_al_fondo()
 
-def actualizar_mensaje_streaming(texto):
+def _reemplazar_bloque_stream(texto):
     """Reemplaza el bloque en streaming por `texto` sin tocar el separador previo.
 
     No usa marks: tk.Text trata "end" como una posición un carácter más allá
@@ -559,8 +608,15 @@ def actualizar_mensaje_streaming(texto):
         _largo_stream = len(texto)
         _scroll_al_fondo()
 
+def actualizar_mensaje_streaming(texto):
+    """Contenido real (estado o tokens): detiene la animación y reemplaza."""
+    global _animando_pensando
+    _animando_pensando = False
+    _reemplazar_bloque_stream(texto)
+
 def limpiar_chat():
-    global _burbuja_actual, _hay_mensajes, _largo_stream
+    global _burbuja_actual, _hay_mensajes, _largo_stream, _animando_pensando
+    _animando_pensando = False
     tb = frame_mensajes._textbox
     tb.configure(state="normal")
     tb.delete("1.0", "end")
@@ -593,6 +649,8 @@ def iniciar_modo_generando():
     )
 
 def finalizar_modo_generando():
+    global _animando_pensando
+    _animando_pensando = False  # por si el turno terminó sin ningún update real
     boton_enviar.configure(
         text="↑",
         fg_color=ACENTO,
