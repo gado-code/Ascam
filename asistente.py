@@ -24,6 +24,16 @@ except Exception as _e:
     MEMORIA_DISPONIBLE = False
     print(f"[memoria] desactivada: {_e}")
 
+# Heartbeat (Fase D): igual de opcional — sin él la app funciona normal.
+# Para desactivarlo en debugging: ACTIVAR_HEARTBEAT = False en heartbeat.py.
+try:
+    import heartbeat
+    HEARTBEAT_DISPONIBLE = True
+except Exception as _e:
+    heartbeat = None
+    HEARTBEAT_DISPONIBLE = False
+    print(f"[heartbeat] desactivado: {_e}")
+
 # Modo por defecto; al arrancar se sobrescribe con la preferencia guardada en DB.
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")  # base neutra; los colores reales se fijan por widget
@@ -251,6 +261,91 @@ def _indexar_pendientes_bg():
         print(f"[memoria] error en catch-up: {e}")
 
 
+# ── Fase D — Heartbeat: entrega de hallazgos y propuestas pendientes ──────────
+#
+# El scheduler corre en su propio hilo; todo lo que toca la GUI se reenvía
+# con ventana.after(0, ...). Si hay una generación en curso, el mensaje del
+# heartbeat se RETIENE (_hallazgos_en_espera) y se muestra al terminar el
+# turno: insertar texto al final del textbox durante el streaming rompería
+# _reemplazar_bloque_stream, que borra por conteo desde "end-1c".
+
+_hallazgos_en_espera = []  # mensajes retenidos mientras hay generación activa
+
+
+def _mostrar_mensaje_heartbeat(texto):
+    """Muestra un mensaje del heartbeat en el chat. Solo hilo de GUI."""
+    if _generacion_activa.is_set():
+        _hallazgos_en_espera.append(texto)
+        return
+    mostrar_mensaje("Asistente", texto)
+    # También entra al historial y a la DB: cuando el usuario pregunte
+    # "¿qué encontraste?", el modelo debe ver su propio aviso en contexto.
+    if sesion_actual_id is not None:
+        historial.append({"role": "assistant", "content": texto})
+        insertar_mensaje(sesion_actual_id, "assistant", texto)
+
+
+def _entregar_resultado_heartbeat(resultado):
+    """Callback que recibe el resultado de cada ciclo (hilo del scheduler)."""
+    print(f"[heartbeat] ciclo: {resultado}")
+    texto = heartbeat.formatear_resultado(resultado)
+    if not texto:
+        return  # nada que reportar: silencio, sin ruido en el chat
+
+    def _en_gui():
+        _mostrar_mensaje_heartbeat(texto)
+        # Notificación nativa solo si la app está minimizada o sin foco —
+        # si el usuario está mirando el chat, la burbuja basta.
+        try:
+            en_fondo = (ventana.state() == "iconic"
+                        or ventana.focus_displayof() is None)
+        except Exception:
+            en_fondo = True
+        if en_fondo:
+            hallazgos = resultado.get("hallazgos", [])
+            resumen = hallazgos[0] if hallazgos else \
+                "Tienes propuestas pendientes de confirmar."
+            # El toast lanza un proceso de Windows: fuera del hilo de GUI.
+            threading.Thread(
+                target=heartbeat.notificar_windows,
+                args=("Ascam — revisión automática", resumen),
+                daemon=True,
+            ).start()
+
+    ventana.after(0, _en_gui)
+
+
+def _procesar_propuestas_bg():
+    """Al abrir Ascam: propuestas destructivas encoladas → diálogo de C.3.
+
+    Una por una, con el MISMO _pedir_confirmacion del flujo normal (mismo
+    modal, mismo gate). confirmado=True solo se pasa tras el clic real del
+    usuario. Si cierra la app a mitad, las no respondidas siguen 'pendiente'
+    y se preguntan en la próxima apertura.
+    """
+    time.sleep(3)  # dejar que la GUI termine de asentarse antes del modal
+    for p in heartbeat.propuestas_pendientes():
+        nombre, args = p["herramienta"], p["args"]
+        entrada = TOOL_REGISTRY.get(nombre)
+        if entrada is None or not entrada.get("destructiva", False):
+            # Herramienta que ya no existe o dejó de ser destructiva: la
+            # propuesta quedó obsoleta; se descarta sin ejecutar nada.
+            heartbeat.resolver_propuesta(p["id"], "cancelada")
+            continue
+        desc = entrada["descripcion_humana"](args) or nombre
+        pregunta = (f"Propuesta del heartbeat ({p['creada']}):\n{desc}\n\n"
+                    f"Motivo: {p['razon']}")
+        if _pedir_confirmacion(pregunta):
+            resultado = ejecutar_herramienta(nombre, args, confirmado=True)
+            heartbeat.resolver_propuesta(p["id"], "confirmada")
+            texto = (f"✅ Propuesta del heartbeat ejecutada: {desc}\n"
+                     f"Resultado: {json.dumps(resultado, ensure_ascii=False, default=str)}")
+        else:
+            heartbeat.resolver_propuesta(p["id"], "cancelada")
+            texto = f"🚫 Propuesta del heartbeat cancelada: {desc}"
+        ventana.after(0, _mostrar_mensaje_heartbeat, texto)
+
+
 # ── C.3 — Diálogo de confirmación para herramientas destructivas ──────────────
 
 def _mostrar_dialogo(descripcion: str) -> None:
@@ -328,12 +423,20 @@ def _mostrar_dialogo(descripcion: str) -> None:
     ).pack(side="left")
 
 
+# Desde D.3 hay DOS hilos que pueden pedir confirmación (el del modelo y el
+# de propuestas del heartbeat al arrancar). _ev_confirmacion es un Event
+# compartido: sin este lock, dos diálogos simultáneos se pisarían el
+# resultado. El lock serializa: un diálogo a la vez, cada uno lee su respuesta.
+_lock_dialogo = threading.Lock()
+
+
 def _pedir_confirmacion(descripcion: str) -> bool:
-    """Bloquea el hilo del modelo hasta que el usuario confirme o cancele."""
-    _ev_confirmacion.clear()
-    ventana.after(0, _mostrar_dialogo, descripcion)
-    _ev_confirmacion.wait()
-    return _res_confirmacion
+    """Bloquea el hilo llamador hasta que el usuario confirme o cancele."""
+    with _lock_dialogo:
+        _ev_confirmacion.clear()
+        ventana.after(0, _mostrar_dialogo, descripcion)
+        _ev_confirmacion.wait()
+        return _res_confirmacion
 
 
 def _parsear_tool_calls_texto(content: str) -> list:
@@ -768,6 +871,13 @@ def finalizar_modo_generando():
     global _animando_pensando
     _generacion_activa.clear()
     _animando_pensando = False  # por si el turno terminó sin ningún update real
+    # Mensajes del heartbeat que llegaron durante la generación: mostrarlos
+    # ahora que el bloque de streaming ya cerró (estamos en el hilo de GUI).
+    if _hallazgos_en_espera:
+        pendientes = _hallazgos_en_espera[:]
+        _hallazgos_en_espera.clear()
+        for texto in pendientes:
+            _mostrar_mensaje_heartbeat(texto)
     boton_enviar.configure(
         text="↑",
         fg_color=ACENTO,
@@ -1147,6 +1257,13 @@ def _iniciar():
 
     # Fase D: catch-up de memoria semántica (sesiones pendientes + vault).
     threading.Thread(target=_indexar_pendientes_bg, daemon=True).start()
+
+    # Fase D: heartbeat — primero las propuestas que quedaron en cola de
+    # ejecuciones anteriores (diálogo de C.3, una por una), luego el
+    # scheduler periódico. Ambos son hilos daemon: mueren con la app.
+    if HEARTBEAT_DISPONIBLE:
+        threading.Thread(target=_procesar_propuestas_bg, daemon=True).start()
+        heartbeat.iniciar(_entregar_resultado_heartbeat)
 
 ventana.after(1, _iniciar)
 ventana.mainloop()
