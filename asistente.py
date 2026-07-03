@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 import sqlite3
 import tkinter as tk
 from tkinter import messagebox
@@ -11,6 +12,17 @@ from datetime import datetime
 from herramientas import TOOLS, TOOL_REGISTRY, ejecutar_herramienta
 import tema
 from tema import FUENTE, ACENTO, ACENTO_HOVER
+
+# Memoria semántica (Fase D): capa opcional — si chromadb no está instalado
+# o el módulo falla al importar, la app funciona igual, solo sin memoria de
+# largo plazo (misma filosofía de degradación con gracia de la fase de UX).
+try:
+    import memoria_semantica as memoria
+    MEMORIA_DISPONIBLE = True
+except Exception as _e:
+    memoria = None
+    MEMORIA_DISPONIBLE = False
+    print(f"[memoria] desactivada: {_e}")
 
 # Modo por defecto; al arrancar se sobrescribe con la preferencia guardada en DB.
 ctk.set_appearance_mode("dark")
@@ -25,7 +37,8 @@ Responde siempre en español, de forma clara, directa y útil.
 No te presentes en cada respuesta; solo hazlo si el usuario te lo pide.
 Tienes herramientas para consultar el sistema, las notas y el resumen del día; úsalas cuando el usuario lo necesite.
 También puedes listar, leer y buscar en las notas del vault de Obsidian del usuario, y crear notas nuevas allí (nunca modificas ni borras las existentes).
-También puedes completar o borrar notas, organizar carpetas y programar tareas automáticas — para estas acciones el usuario debe confirmar antes de que se ejecuten."""
+También puedes completar o borrar notas, organizar carpetas y programar tareas automáticas — para estas acciones el usuario debe confirmar antes de que se ejecuten.
+A veces recibirás un mensaje de sistema con información recuperada de tu memoria de largo plazo (conversaciones pasadas o notas de Obsidian): úsala solo si es relevante al mensaje actual y no la menciones si no aplica."""
 
 # ── Configuración general ──────────────────────────────────────────────────────
 
@@ -138,6 +151,24 @@ def obtener_ultimos_mensajes(sesion_id, limite=20):
             ) ORDER BY enviado ASC
         """, (sesion_id, limite)).fetchall()
 
+def obtener_todos_mensajes(sesion_id):
+    """TODOS los mensajes de una sesión (para resumirla al indexarla).
+
+    A diferencia de obtener_ultimos_mensajes (ventana de 20 para el contexto
+    del chat), el resumen de memoria semántica debe ver la sesión completa.
+    """
+    with sqlite3.connect(DB_PATH) as con:
+        return con.execute(
+            "SELECT rol, contenido FROM mensajes WHERE sesion_id = ? ORDER BY enviado ASC",
+            (sesion_id,)
+        ).fetchall()
+
+def obtener_datos_sesion(sesion_id):
+    with sqlite3.connect(DB_PATH) as con:
+        return con.execute(
+            "SELECT nombre, creada FROM sesiones WHERE id = ?", (sesion_id,)
+        ).fetchone()
+
 def insertar_mensaje(sesion_id, rol, contenido):
     with sqlite3.connect(DB_PATH) as con:
         con.execute(
@@ -156,6 +187,69 @@ def eliminar_sesion_db(sesion_id):
     with sqlite3.connect(DB_PATH) as con:
         con.execute("DELETE FROM mensajes WHERE sesion_id = ?", (sesion_id,))
         con.execute("DELETE FROM sesiones WHERE id = ?", (sesion_id,))
+
+# ── Fase D — Indexación en segundo plano (memoria semántica) ──────────────────
+#
+# Resumir una sesión usa qwen3:14b (~1-2 min en este hardware) y Ollama
+# serializa las peticiones: un resumen lanzado en mal momento retrasaría el
+# turno activo del usuario. Por eso: (1) un Lock evita resúmenes en paralelo,
+# (2) el catch-up de arranque espera a que no haya generación en curso antes
+# de cada sesión pendiente, y (3) todos los hilos son daemon — si la app se
+# cierra a mitad, la sesión queda pendiente y se indexa en el próximo arranque
+# (por eso el catch-up existe: cerrar la app nunca bloquea esperando un resumen).
+
+_lock_indexacion = threading.Lock()
+_generacion_activa = threading.Event()
+
+
+def _indexar_sesion_bg(sesion_id):
+    """Resume e indexa UNA sesión. Correr siempre en un hilo daemon."""
+    if not (MEMORIA_DISPONIBLE and sesion_id):
+        return
+    with _lock_indexacion:
+        try:
+            mensajes = obtener_todos_mensajes(sesion_id)
+            datos = obtener_datos_sesion(sesion_id)
+            if datos is None:
+                return  # la sesión se borró mientras tanto
+            nombre, creada = datos
+            resultado = memoria.resumir_e_indexar_sesion(
+                sesion_id, mensajes, nombre=nombre, fecha=str(creada), modelo=MODELO,
+            )
+            print(f"[memoria] sesión {sesion_id}: {resultado}")
+        except Exception as e:
+            print(f"[memoria] error indexando sesión {sesion_id}: {e}")
+
+
+def _indexar_pendientes_bg():
+    """Catch-up de arranque: sesiones no indexadas + vault de Obsidian si cambió.
+
+    Cubre los casos que el hook de cambio de sesión no ve: la app se cerró
+    con una sesión a medias, o el usuario editó notas directamente en la app
+    de Obsidian. Cede el paso al chat: espera mientras haya generación activa.
+    """
+    if not MEMORIA_DISPONIBLE:
+        return
+    time.sleep(10)  # no competir con el arranque de la GUI ni el primer turno
+    try:
+        if memoria.obsidian_desactualizado():
+            while _generacion_activa.is_set():
+                time.sleep(5)
+            resultado = memoria.reindexar_obsidian()
+            print(f"[memoria] reindexado Obsidian: {resultado}")
+
+        for sesion_id, _nombre in obtener_sesiones():
+            mensajes = obtener_todos_mensajes(sesion_id)
+            if not memoria.sesion_indexable(mensajes):
+                continue
+            if not memoria.necesita_indexar(sesion_id, len(mensajes)):
+                continue
+            while _generacion_activa.is_set():
+                time.sleep(5)
+            _indexar_sesion_bg(sesion_id)
+    except Exception as e:
+        print(f"[memoria] error en catch-up: {e}")
+
 
 # ── C.3 — Diálogo de confirmación para herramientas destructivas ──────────────
 
@@ -370,6 +464,25 @@ def llamar_modelo(mensaje_usuario):
         insertar_mensaje(sesion_actual_id, "user", mensaje_usuario)
 
         mensajes = [{"role": "system", "content": SYSTEM_PROMPT}] + historial
+
+        # ── Fase D: búsqueda semántica antes de llamar al modelo ──────────────
+        # Recupera lo relevante de sesiones pasadas y del vault de Obsidian y
+        # lo inyecta como mensaje de sistema JUSTO ANTES del mensaje del
+        # usuario. Solo en `mensajes` (el payload de esta llamada), nunca en
+        # `historial` ni en la DB: el contexto recuperado es efímero por turno,
+        # no parte de la conversación. Si nada supera el umbral, no se inyecta.
+        # Costo medido: ~0.3s con el embedder caliente (se reporta en consola).
+        if MEMORIA_DISPONIBLE:
+            try:
+                contexto_memoria, detalles = memoria.buscar_contexto(mensaje_usuario)
+                print(f"[memoria] búsqueda: {detalles}")
+                if contexto_memoria:
+                    mensajes.insert(
+                        len(mensajes) - 1,
+                        {"role": "system", "content": contexto_memoria},
+                    )
+            except Exception as e:
+                print(f"[memoria] búsqueda falló (turno sigue sin memoria): {e}")
 
         # ── Primera llamada: ¿el modelo quiere usar una herramienta? ──────────
         # Esta llamada DECIDE (elegir herramienta o responder) y conserva su
@@ -640,6 +753,7 @@ def bloquear_sidebar(bloquear):
         btn.configure(state=estado)
 
 def iniciar_modo_generando():
+    _generacion_activa.set()  # la indexación en bg cede el paso al chat
     entrada.configure(state="disabled")
     bloquear_sidebar(True)
     boton_enviar.configure(
@@ -652,6 +766,7 @@ def iniciar_modo_generando():
 
 def finalizar_modo_generando():
     global _animando_pensando
+    _generacion_activa.clear()
     _animando_pensando = False  # por si el turno terminó sin ningún update real
     boton_enviar.configure(
         text="↑",
@@ -707,6 +822,15 @@ def resaltar_boton(sesion_id):
 
 def seleccionar_sesion(sesion_id, nombre=""):
     global sesion_actual_id, historial
+
+    # Fase D: al abandonar una sesión, se resume e indexa en segundo plano
+    # (el otro momento — cerrar la app — lo cubre el catch-up del arranque).
+    sesion_anterior = sesion_actual_id
+    if sesion_anterior is not None and sesion_anterior != sesion_id:
+        threading.Thread(
+            target=_indexar_sesion_bg, args=(sesion_anterior,), daemon=True
+        ).start()
+
     sesion_actual_id = sesion_id
     historial = []
     limpiar_chat()
@@ -775,6 +899,8 @@ def eliminar_sesion(sesion_id, nombre):
         return
 
     eliminar_sesion_db(sesion_id)
+    if MEMORIA_DISPONIBLE:
+        memoria.eliminar_sesion_indexada(sesion_id)
 
     if sesion_id in botones_sesion:
         botones_sesion[sesion_id].destroy()
@@ -1018,6 +1144,9 @@ def _iniciar():
         seleccionar_sesion(sesiones[0][0], sesiones[0][1])
     else:
         crear_nueva_sesion()
+
+    # Fase D: catch-up de memoria semántica (sesiones pendientes + vault).
+    threading.Thread(target=_indexar_pendientes_bg, daemon=True).start()
 
 ventana.after(1, _iniciar)
 ventana.mainloop()
