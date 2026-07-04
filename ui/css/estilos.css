@@ -99,6 +99,13 @@ html, body {
 
 .item.inerte { cursor: default; }
 
+/* Sidebar bloqueado durante la generación (paridad con bloquear_sidebar):
+   sin clics y con el texto atenuado — estado, no decoración. */
+.sidebar.bloqueada .item {
+  pointer-events: none;
+  color: var(--texto-secundario);
+}
+
 .sesiones {
   flex: 1;
   overflow-y: auto;
@@ -163,6 +170,9 @@ html, body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Placeholder "Ascam está pensando…" mientras no llega contenido real */
+.mensaje .texto.pensando { color: var(--texto-secundario); }
 
 /* ── Barra de entrada ─────────────────────────────────────────────────────── */
 
