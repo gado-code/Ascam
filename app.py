@@ -1,26 +1,29 @@
 """app.py — Punto de entrada de la UI pywebview (Fase E).
 
-Paso 1: prueba de arquitectura mínima. Sin diseño, sin lógica de negocio.
-Verifica los DOS sentidos del puente:
+Paso 2: chat estático. Layout completo (sidebar + panel) con el diseño
+aprobado, leyendo sesiones y mensajes desde SQLite vía nucleo.py (lógica
+extraída verbatim de asistente.py). Sin envío ni streaming todavía (Paso 3).
 
-  JS → Python : el botón llama pywebview.api.ping(...) y espera la respuesta
-                (así viajarán "enviar mensaje", "cambiar sesión", etc.)
-  Python → JS : un hilo de fondo empuja mensajes con ventana.evaluate_js(...)
-                (así viajará el streaming token a token en el Paso 3)
+Lecciones del puente (Paso 1) que siguen vigentes:
+- stdout de Windows en cp1252 tumba el hilo js_api si un print lleva
+  caracteres fuera del mapa → reconfigure a UTF-8 con reemplazo.
+- TODO argumento de evaluate_js debe serializarse con json.dumps
+  (True/False/None de Python no son literales JS válidos).
 
-Las llamadas js_api NO corren en el hilo principal: pywebview las atiende en
-hilos propios. El método ping() devuelve el nombre del hilo para comprobarlo
-a ojo — es la misma razón por la que el patrón de hilos de asistente.py
-(modelo en daemon, GUI aparte) se traslada sin cambios.
+Pendiente para el Paso 3 (paridad con asistente.py, NO olvidar):
+- llamar_modelo + streaming vía evaluate_js.
+- Al cambiar de sesión: indexar la anterior en segundo plano
+  (seleccionar_sesion lanza _indexar_sesion_bg) + catch-up de arranque.
+- Bloquear el cambio de sesión durante la generación (bloquear_sidebar).
 """
 
-import json
 import os
 import sys
-import threading
-import time
+from datetime import datetime, timezone
 
 import webview
+
+import nucleo
 
 # La consola de Windows usa cp1252 cuando stdout va redirigido: cualquier
 # print con caracteres fuera de ese mapa (→, emojis) tumbaría el hilo que
@@ -34,47 +37,58 @@ RUTA_UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.
 ventana = None
 
 
-class Api:
-    """Métodos expuestos a JS como window.pywebview.api.*"""
+def _fecha_local(creada):
+    """SQLite guarda CURRENT_TIMESTAMP en UTC; para MOSTRAR se pasa a local.
 
-    def ping(self, mensaje):
-        """Ida y vuelta simple: JS manda un texto, Python responde con eco."""
+    Solo formato de presentación — la DB no se toca. Si el valor no parsea
+    (formato inesperado), se muestra tal cual antes que romper la carga.
+    """
+    try:
+        utc = datetime.strptime(str(creada), "%Y-%m-%d %H:%M:%S")
+        local = utc.replace(tzinfo=timezone.utc).astimezone()
+        return local.strftime("%d %b %Y, %H:%M")
+    except ValueError:
+        return str(creada)
+
+
+class Api:
+    """Métodos expuestos a JS como window.pywebview.api.*
+
+    Solo traducen entre el frontend y nucleo.py: aquí no vive lógica de
+    negocio, únicamente el empaquetado a dicts serializables como JSON.
+    """
+
+    def listar_sesiones(self):
+        return [{"id": sid, "nombre": nombre}
+                for sid, nombre in nucleo.obtener_sesiones()]
+
+    def cargar_sesion(self, sesion_id):
+        datos = nucleo.obtener_datos_sesion(sesion_id)
+        if datos is None:
+            return None  # la sesión se borró mientras tanto
+        nombre, creada = datos
+        mensajes = nucleo.obtener_ultimos_mensajes(sesion_id)
         return {
-            "eco": f"Python recibió: {mensaje}",
-            "hilo": threading.current_thread().name,
-            "hora": time.strftime("%H:%M:%S"),
+            "id": sesion_id,
+            "nombre": nombre,
+            "creada": _fecha_local(creada),
+            "mensajes": [{"rol": rol, "contenido": contenido}
+                         for rol, contenido in mensajes],
         }
 
-    def probar_stream(self):
-        """Simula el streaming del Paso 3: un hilo de fondo empuja 5 mensajes.
-
-        Es la parte de mayor riesgo de la migración, así que se prueba desde
-        el Paso 1: Python llamando a una función global de JS vía evaluate_js,
-        desde un hilo que NO es el principal.
-        """
-        def _empujar():
-            for i in range(1, 6):
-                time.sleep(0.4)
-                # SIEMPRE serializar los argumentos con json.dumps: los
-                # literales de Python (True/False/None) no son JS válido.
-                texto = json.dumps(f"mensaje {i} de 5 (empujado por Python)")
-                ultimo = json.dumps(i == 5)
-                ventana.evaluate_js(f"recibirEmpuje({texto}, {ultimo})")
-        threading.Thread(target=_empujar, daemon=True).start()
-        return "stream iniciado"
-
-    def reportar(self, texto):
-        """Deja rastro en la consola de Python (para verificación automática)."""
-        print(f"[puente] {texto}", flush=True)
-        return True
+    def crear_sesion(self):
+        sesion_id, nombre = nucleo.nueva_sesion_db()
+        return {"id": sesion_id, "nombre": nombre}
 
 
 if __name__ == "__main__":
+    nucleo.init_db()
     ventana = webview.create_window(
-        "Ascam — Paso 1: prueba del puente JS↔Python",
+        "Ascam",
         RUTA_UI,
         js_api=Api(),
-        width=560,
-        height=460,
+        width=980,
+        height=640,
+        min_size=(680, 460),
     )
     webview.start()

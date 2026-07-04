@@ -2,67 +2,76 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Ascam — prueba del puente</title>
-<!-- Paso 1: página desechable, sin diseño. Se reemplaza entera en el Paso 2. -->
-<style>
-  body { font-family: sans-serif; margin: 24px; }
-  button { padding: 8px 14px; margin-right: 8px; }
-  #registro { margin-top: 16px; border: 1px solid #999; padding: 10px;
-              height: 240px; overflow-y: auto; font-size: 13px;
-              white-space: pre-wrap; }
-</style>
+<title>Ascam</title>
+<link rel="stylesheet" href="css/estilos.css">
 </head>
 <body>
-  <h3>Paso 1 — puente JS↔Python</h3>
-  <button id="btn-ping" disabled>JS → Python (ping)</button>
-  <button id="btn-stream" disabled>Python → JS (empuje desde hilo)</button>
-  <div id="registro">Esperando a que el puente esté listo…</div>
 
-<script>
-  const registro = document.getElementById("registro");
+<!-- Sprite de íconos Tabler (MIT) inline: fetch() sobre file:// está
+     bloqueado en WebView2, así que los paths viven aquí. La fuente
+     canónica de cada ícono son los SVGs de assets/icons/. -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-plus" viewBox="0 0 24 24">
+    <path d="M12 5l0 14"/><path d="M5 12l14 0"/>
+  </symbol>
+  <symbol id="i-message" viewBox="0 0 24 24">
+    <path d="M8 9h8"/><path d="M8 13h6"/>
+    <path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"/>
+  </symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24">
+    <path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065"/>
+    <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/>
+  </symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24">
+    <path d="M12 5l0 14"/><path d="M18 11l-6 -6"/><path d="M6 11l6 -6"/>
+  </symbol>
+</svg>
 
-  function log(linea) {
-    registro.textContent += "\n" + linea;
-    registro.scrollTop = registro.scrollHeight;
-  }
+<div class="layout">
 
-  // Función GLOBAL que Python invoca vía evaluate_js — el mismo mecanismo
-  // que usará el streaming real en el Paso 3.
-  function recibirEmpuje(texto, esUltimo) {
-    log("← " + texto);
-    if (esUltimo) {
-      log("✔ empuje Python→JS completo (5/5)");
-      pywebview.api.reportar("empuje Python→JS completo (5/5)");
-    }
-  }
+  <aside class="sidebar">
+    <div class="marca">
+      <img src="assets/icono.png" alt="" width="20" height="20">
+      <span>Ascam</span>
+    </div>
 
-  async function hacerPing() {
-    const r = await pywebview.api.ping("hola desde JS");
-    log("→ ping enviado; respuesta: " + JSON.stringify(r));
-  }
+    <div class="item" id="btn-nueva">
+      <svg class="icono"><use href="#i-plus"/></svg>
+      <span>Nueva conversación</span>
+    </div>
 
-  async function pedirStream() {
-    log("→ pidiendo empuje a Python…");
-    const r = await pywebview.api.probar_stream();
-    log("  (Python respondió: " + r + ")");
-  }
+    <nav class="sesiones" id="lista-sesiones"></nav>
 
-  document.getElementById("btn-ping").addEventListener("click", hacerPing);
-  document.getElementById("btn-stream").addEventListener("click", pedirStream);
+    <div class="item inerte" id="btn-config" title="Disponible en un paso posterior">
+      <svg class="icono"><use href="#i-settings"/></svg>
+      <span>Configuración</span>
+    </div>
+  </aside>
 
-  // pywebviewready: el puente no existe hasta que pywebview lo inyecta.
-  // Ningún botón se habilita antes — y el auto-test cubre ambos sentidos
-  // sin clics, dejando rastro en la consola de Python.
-  window.addEventListener("pywebviewready", async () => {
-    log("✔ puente listo (evento pywebviewready)");
-    document.getElementById("btn-ping").disabled = false;
-    document.getElementById("btn-stream").disabled = false;
+  <main class="principal">
+    <header class="cabecera">
+      <span id="sesion-nombre"></span>
+      <span id="sesion-fecha" class="secundario"></span>
+    </header>
 
-    const r = await pywebview.api.ping("auto-test");
-    log("✔ auto-test JS→Python: " + JSON.stringify(r));
-    await pywebview.api.reportar("auto-test JS→Python OK — hilo: " + r.hilo);
-    await pywebview.api.probar_stream();
-  });
-</script>
+    <div class="zona-mensajes" id="zona-mensajes">
+      <div class="columna" id="columna-mensajes"></div>
+    </div>
+
+    <div class="barra-entrada">
+      <div class="columna fila-entrada">
+        <!-- El envío se habilita en el Paso 3 (streaming). -->
+        <input id="entrada" type="text" autocomplete="off"
+               placeholder="Escribe tu mensaje… (disponible en el Paso 3)" disabled>
+        <button id="btn-enviar" title="Enviar" disabled>
+          <svg class="icono"><use href="#i-arrow-up"/></svg>
+        </button>
+      </div>
+    </div>
+  </main>
+
+</div>
+
+<script src="js/app.js"></script>
 </body>
 </html>
