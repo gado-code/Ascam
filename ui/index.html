@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Ascam — prueba del puente</title>
+<!-- Paso 1: página desechable, sin diseño. Se reemplaza entera en el Paso 2. -->
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  button { padding: 8px 14px; margin-right: 8px; }
+  #registro { margin-top: 16px; border: 1px solid #999; padding: 10px;
+              height: 240px; overflow-y: auto; font-size: 13px;
+              white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h3>Paso 1 — puente JS↔Python</h3>
+  <button id="btn-ping" disabled>JS → Python (ping)</button>
+  <button id="btn-stream" disabled>Python → JS (empuje desde hilo)</button>
+  <div id="registro">Esperando a que el puente esté listo…</div>
+
+<script>
+  const registro = document.getElementById("registro");
+
+  function log(linea) {
+    registro.textContent += "\n" + linea;
+    registro.scrollTop = registro.scrollHeight;
+  }
+
+  // Función GLOBAL que Python invoca vía evaluate_js — el mismo mecanismo
+  // que usará el streaming real en el Paso 3.
+  function recibirEmpuje(texto, esUltimo) {
+    log("← " + texto);
+    if (esUltimo) {
+      log("✔ empuje Python→JS completo (5/5)");
+      pywebview.api.reportar("empuje Python→JS completo (5/5)");
+    }
+  }
+
+  async function hacerPing() {
+    const r = await pywebview.api.ping("hola desde JS");
+    log("→ ping enviado; respuesta: " + JSON.stringify(r));
+  }
+
+  async function pedirStream() {
+    log("→ pidiendo empuje a Python…");
+    const r = await pywebview.api.probar_stream();
+    log("  (Python respondió: " + r + ")");
+  }
+
+  document.getElementById("btn-ping").addEventListener("click", hacerPing);
+  document.getElementById("btn-stream").addEventListener("click", pedirStream);
+
+  // pywebviewready: el puente no existe hasta que pywebview lo inyecta.
+  // Ningún botón se habilita antes — y el auto-test cubre ambos sentidos
+  // sin clics, dejando rastro en la consola de Python.
+  window.addEventListener("pywebviewready", async () => {
+    log("✔ puente listo (evento pywebviewready)");
+    document.getElementById("btn-ping").disabled = false;
+    document.getElementById("btn-stream").disabled = false;
+
+    const r = await pywebview.api.ping("auto-test");
+    log("✔ auto-test JS→Python: " + JSON.stringify(r));
+    await pywebview.api.reportar("auto-test JS→Python OK — hilo: " + r.hilo);
+    await pywebview.api.probar_stream();
+  });
+</script>
+</body>
+</html>
