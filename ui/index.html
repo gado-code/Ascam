@@ -11,6 +11,14 @@
      bloqueado en WebView2, así que los paths viven aquí. La fuente
      canónica de cada ícono son los SVGs de assets/icons/. -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-marca" viewBox="0 0 24 24">
+    <path d="M12 7.4l-5 8.8" stroke-width="1.5"/>
+    <path d="M12 7.4l5 8.8" stroke-width="1.5"/>
+    <path d="M7 16.2h10" stroke-width="1.5"/>
+    <circle cx="12" cy="7.4" r="2" fill="currentColor" stroke="none"/>
+    <circle cx="7" cy="16.2" r="2" fill="currentColor" stroke="none"/>
+    <circle cx="17" cy="16.2" r="2" fill="currentColor" stroke="none"/>
+  </symbol>
   <symbol id="i-plus" viewBox="0 0 24 24">
     <path d="M12 5l0 14"/><path d="M5 12l14 0"/>
   </symbol>
@@ -31,7 +39,7 @@
 
   <aside class="sidebar">
     <div class="marca">
-      <img src="assets/icono.png" alt="" width="20" height="20">
+      <svg class="icono icono-marca"><use href="#i-marca"/></svg>
       <span>Ascam</span>
     </div>
 

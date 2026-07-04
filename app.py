@@ -17,6 +17,7 @@ Pendiente para el Paso 3 (paridad con asistente.py, NO olvidar):
 - Bloquear el cambio de sesión durante la generación (bloquear_sidebar).
 """
 
+import ctypes
 import os
 import sys
 from datetime import datetime, timezone
@@ -33,8 +34,25 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 RUTA_UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+RUTA_ICONO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icono.ico")
 
 ventana = None
+
+
+def _aplicar_icono(*_):
+    """Asigna icono.ico a la ventana nativa (WinForms) cuando ya existe.
+
+    El parámetro icon= de pywebview solo funciona en GTK/QT; en Windows hay
+    que ponerlo directo en la Form. Si falla, la app sigue con el ícono por
+    defecto — nunca es motivo para no abrir.
+    """
+    try:
+        import clr
+        clr.AddReference("System.Drawing")
+        from System.Drawing import Icon
+        ventana.native.Icon = Icon(RUTA_ICONO)
+    except Exception as e:
+        print(f"[icono] no se pudo aplicar a la ventana: {e}")
 
 
 def _fecha_local(creada):
@@ -82,6 +100,13 @@ class Api:
 
 
 if __name__ == "__main__":
+    # Sin un AppUserModelID propio, la barra de tareas agrupa la app bajo
+    # python.exe y muestra el ícono de Python en vez del de Ascam.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Ascam.Ascam")
+    except Exception:
+        pass
+
     nucleo.init_db()
     ventana = webview.create_window(
         "Ascam",
@@ -91,4 +116,5 @@ if __name__ == "__main__":
         height=640,
         min_size=(680, 460),
     )
+    ventana.events.shown += _aplicar_icono
     webview.start()

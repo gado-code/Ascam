@@ -1,0 +1,23 @@
+<!--
+  Marca de Ascam ("nodo"): tres puntos conectados en triángulo.
+  Misma geometría que icono.ico/icono.png (ver generar_icono.py),
+  proyectada al viewBox 24 de los íconos Tabler del resto de la UI.
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#0A0A0A"
+  stroke-width="1.5"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M12 7.4l-5 8.8" />
+  <path d="M12 7.4l5 8.8" />
+  <path d="M7 16.2h10" />
+  <circle cx="12" cy="7.4" r="2" fill="#0A0A0A" stroke="none" />
+  <circle cx="7" cy="16.2" r="2" fill="#0A0A0A" stroke="none" />
+  <circle cx="17" cy="16.2" r="2" fill="#0A0A0A" stroke="none" />
+</svg>

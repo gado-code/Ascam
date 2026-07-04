@@ -67,6 +67,12 @@ html, body {
   font-weight: 600;
 }
 
+.icono-marca {
+  width: 20px;
+  height: 20px;
+  color: var(--texto);
+}
+
 .item {
   display: flex;
   align-items: center;
