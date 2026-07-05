@@ -41,6 +41,16 @@ except Exception as _e:
     MEMORIA_DISPONIBLE = False
     print(f"[memoria] desactivada: {_e}")
 
+# Heartbeat (Fase D): igual de opcional — sin él la app funciona normal.
+# Para desactivarlo en debugging: ACTIVAR_HEARTBEAT = False en heartbeat.py.
+try:
+    import heartbeat
+    HEARTBEAT_DISPONIBLE = True
+except Exception as _e:
+    heartbeat = None
+    HEARTBEAT_DISPONIBLE = False
+    print(f"[heartbeat] desactivado: {_e}")
+
 # ── Base de datos (extraído verbatim de asistente.py) ─────────────────────────
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memoria.db")
@@ -246,6 +256,72 @@ def _indexar_pendientes_bg():
             _indexar_sesion_bg(sesion_id)
     except Exception as e:
         print(f"[memoria] error en catch-up: {e}")
+
+
+# ── Fase D — Heartbeat: entrega de hallazgos y propuestas pendientes ──────────
+#
+# (Extraído verbatim de asistente.py D.3; los ventana.after(...) son ahora
+# llamadas directas a `ui`, igual que en llamar_modelo.)
+# Si hay una generación en curso, el mensaje del heartbeat se RETIENE
+# (_hallazgos_en_espera) y se muestra al terminar el turno — la UI vieja lo
+# hacía porque insertar texto durante el streaming rompía el textbox; la regla
+# se conserva porque también evita ensuciar el turno activo en el DOM.
+
+_hallazgos_en_espera = []  # mensajes retenidos mientras hay generación activa
+
+
+def mostrar_mensaje_heartbeat(texto, ui):
+    """Muestra un mensaje del heartbeat en el chat, o lo retiene si hay turno activo."""
+    if _generacion_activa.is_set():
+        _hallazgos_en_espera.append(texto)
+        return
+    ui.mostrar_mensaje_asistente(texto)
+    # También entra al historial y a la DB: cuando el usuario pregunte
+    # "¿qué encontraste?", el modelo debe ver su propio aviso en contexto.
+    if sesion_actual_id is not None:
+        historial.append({"role": "assistant", "content": texto})
+        insertar_mensaje(sesion_actual_id, "assistant", texto)
+
+
+def vaciar_hallazgos_en_espera(ui):
+    """Entrega los mensajes retenidos. Llamar al FINALIZAR cada generación
+    (paridad con el bloque de finalizar_modo_generando de asistente.py)."""
+    if _hallazgos_en_espera:
+        pendientes = _hallazgos_en_espera[:]
+        _hallazgos_en_espera.clear()
+        for texto in pendientes:
+            mostrar_mensaje_heartbeat(texto, ui)
+
+
+def procesar_propuestas_bg(ui):
+    """Al abrir Ascam: propuestas destructivas encoladas → diálogo de C.3.
+
+    Una por una, con el MISMO ui.pedir_confirmacion del flujo normal (mismo
+    diálogo, mismo gate). confirmado=True solo se pasa tras el clic real del
+    usuario. Si cierra la app a mitad, las no respondidas siguen 'pendiente'
+    y se preguntan en la próxima apertura.
+    """
+    time.sleep(3)  # dejar que la GUI termine de asentarse antes del diálogo
+    for p in heartbeat.propuestas_pendientes():
+        nombre, args = p["herramienta"], p["args"]
+        entrada = TOOL_REGISTRY.get(nombre)
+        if entrada is None or not entrada.get("destructiva", False):
+            # Herramienta que ya no existe o dejó de ser destructiva: la
+            # propuesta quedó obsoleta; se descarta sin ejecutar nada.
+            heartbeat.resolver_propuesta(p["id"], "cancelada")
+            continue
+        desc = entrada["descripcion_humana"](args) or nombre
+        pregunta = (f"Propuesta del heartbeat ({p['creada']}):\n{desc}\n\n"
+                    f"Motivo: {p['razon']}")
+        if ui.pedir_confirmacion(pregunta):
+            resultado = ejecutar_herramienta(nombre, args, confirmado=True)
+            heartbeat.resolver_propuesta(p["id"], "confirmada")
+            texto = (f"✅ Propuesta del heartbeat ejecutada: {desc}\n"
+                     f"Resultado: {json.dumps(resultado, ensure_ascii=False, default=str)}")
+        else:
+            heartbeat.resolver_propuesta(p["id"], "cancelada")
+            texto = f"🚫 Propuesta del heartbeat cancelada: {desc}"
+        mostrar_mensaje_heartbeat(texto, ui)
 
 
 # ── Sesión activa ──────────────────────────────────────────────────────────────

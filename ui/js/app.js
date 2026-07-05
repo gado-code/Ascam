@@ -207,6 +207,43 @@ function streamFinalizar() {
   ponerModoGenerando(false);
 }
 
+/* ── Mensajes sueltos de Ascam (heartbeat) — invocado desde Python ───────── */
+
+function mensajeAsistente(texto) {
+  agregarMensaje("assistant", texto);
+  scrollAlFondo();
+}
+
+/* ── Diálogo de confirmación (C.3) — invocado desde Python ───────────────── */
+
+const veloConfirmacion  = document.getElementById("velo-confirmacion");
+const textoConfirmacion = document.getElementById("texto-confirmacion");
+const btnCancelar       = document.getElementById("btn-cancelar");
+const btnConfirmar      = document.getElementById("btn-confirmar");
+
+function confirmacionMostrar(descripcion) {
+  textoConfirmacion.textContent = descripcion;
+  veloConfirmacion.classList.remove("oculto");
+  btnCancelar.focus(); // foco en la opción segura, nunca en Confirmar
+}
+
+function responderConfirmacion(valor) {
+  // Guarda contra respuestas dobles (clic + Escape): solo responde si el
+  // diálogo está visible; Python espera exactamente una respuesta por diálogo.
+  if (veloConfirmacion.classList.contains("oculto")) return;
+  veloConfirmacion.classList.add("oculto");
+  pywebview.api.responder_confirmacion(valor);
+}
+
+btnCancelar.addEventListener("click", () => responderConfirmacion(false));
+btnConfirmar.addEventListener("click", () => responderConfirmacion(true));
+
+// Escape = cancelar (paridad con cerrar el CTkToplevel viejo, cuyo
+// WM_DELETE_WINDOW iba al path de cancelar).
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") responderConfirmacion(false);
+});
+
 /* ── Arranque ────────────────────────────────────────────────────────────── */
 
 // Paridad con _iniciar() de asistente.py: al arrancar se carga la sesión

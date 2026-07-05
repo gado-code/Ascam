@@ -11,14 +11,15 @@ Lecciones del puente (Paso 1) que siguen vigentes:
 - TODO argumento de evaluate_js debe serializarse con json.dumps
   (True/False/None de Python no son literales JS válidos).
 
-INTERINO (se reemplaza en el Paso 4): pedir_confirmacion usa un MessageBox
-nativo de Windows. Mismo contrato que el diálogo de C.3 — bloquea el hilo
-del modelo y devuelve True SOLO tras el clic real del usuario — pero sin el
-diseño coral, que es exactamente lo que el Paso 4 migra.
+Paso 4: el diálogo de confirmación de C.3 vive en el frontend (recuadro
+coral in-app) y la cola de propuestas del heartbeat se pregunta al abrir.
+La sincronización es la MISMA de asistente.py: el hilo que pide (modelo o
+propuestas) se bloquea en un Event hasta que el usuario decide, y un Lock
+serializa los dos hilos que pueden preguntar a la vez (D.3).
 
-Pendiente para pasos 4/5 (paridad con asistente.py, NO olvidar):
-- Heartbeat: scheduler + cola de propuestas al abrir + retención de
-  hallazgos durante generación (_hallazgos_en_espera) + toast winotify.
+Pendiente para el Paso 5 (paridad con asistente.py, NO olvidar):
+- Heartbeat: scheduler periódico (heartbeat.iniciar) + formatear_resultado
+  + toast winotify si la ventana está en segundo plano.
 - Renombrar/eliminar sesión (menú contextual del sidebar viejo).
 - memoria.eliminar_sesion_indexada al eliminar una sesión.
 """
@@ -76,6 +77,22 @@ def _js(codigo):
         print(f"[ui] evaluate_js falló: {e}")
 
 
+# ── C.3 — Confirmación de acciones destructivas (extraído verbatim) ───────────
+#
+# El hilo que pide (modelo o propuestas del heartbeat) se bloquea en
+# _ev_confirmacion.wait() hasta que el usuario decide en el diálogo del
+# frontend, que responde vía Api.responder_confirmacion.
+#
+# Desde D.3 hay DOS hilos que pueden pedir confirmación (el del modelo y el
+# de propuestas del heartbeat al arrancar). _ev_confirmacion es un Event
+# compartido: sin este lock, dos diálogos simultáneos se pisarían el
+# resultado. El lock serializa: un diálogo a la vez, cada uno lee su respuesta.
+
+_ev_confirmacion  = threading.Event()
+_res_confirmacion = False
+_lock_dialogo = threading.Lock()
+
+
 class PuenteUI:
     """Implementación pywebview de los callbacks de presentación de nucleo.
 
@@ -90,30 +107,41 @@ class PuenteUI:
     def actualizar_stream(self, texto):
         _js(f"streamActualizar({json.dumps(texto)})")
 
-    def pedir_confirmacion(self, descripcion):
-        """INTERINO Paso 3: MessageBox nativo, bloqueante, True solo con 'Sí'.
+    def mostrar_mensaje_asistente(self, texto):
+        """Mensaje suelto de Ascam fuera de un turno (heartbeat)."""
+        _js(f"mensajeAsistente({json.dumps(texto)})")
 
-        El Paso 4 lo reemplaza por el diálogo coral in-app del diseño.
-        El contrato es idéntico al _pedir_confirmacion de asistente.py:
-        bloquea el hilo del modelo hasta la decisión real del usuario;
-        ante cualquier error se responde False (nunca se confirma solo).
+    def pedir_confirmacion(self, descripcion):
+        """Bloquea el hilo llamador hasta que el usuario confirme o cancele.
+
+        Contrato idéntico al _pedir_confirmacion de asistente.py. True SOLO
+        puede venir del clic real en Confirmar (Api.responder_confirmacion);
+        si el diálogo no se pudo mostrar, se responde False — jamás se
+        confirma solo.
         """
-        MB_YESNO, MB_ICONWARNING, MB_TOPMOST, IDYES = 0x4, 0x30, 0x40000, 6
-        try:
-            r = ctypes.windll.user32.MessageBoxW(
-                0, str(descripcion), "Ascam — Confirmar acción",
-                MB_YESNO | MB_ICONWARNING | MB_TOPMOST,
-            )
-            return r == IDYES
-        except Exception as e:
-            print(f"[confirmación] error mostrando el diálogo: {e}")
-            return False
+        global _res_confirmacion
+        with _lock_dialogo:
+            _ev_confirmacion.clear()
+            _res_confirmacion = False
+            try:
+                ventana.evaluate_js(
+                    f"confirmacionMostrar({json.dumps(str(descripcion))})"
+                )
+            except Exception as e:
+                # Sin diálogo no hay consentimiento: cancelar, no colgarse
+                # esperando un Event que nadie va a activar.
+                print(f"[confirmación] no se pudo mostrar el diálogo: {e}")
+                return False
+            _ev_confirmacion.wait()
+            return _res_confirmacion
 
     def finalizar(self):
         # Paridad con finalizar_modo_generando: libera el candado que la
-        # indexación en bg respeta y devuelve la UI a modo normal.
+        # indexación en bg respeta, entrega los hallazgos del heartbeat
+        # retenidos durante el turno y devuelve la UI a modo normal.
         nucleo._generacion_activa.clear()
         _js("streamFinalizar()")
+        nucleo.vaciar_hallazgos_en_espera(self)
 
 
 PUENTE = PuenteUI()
@@ -188,6 +216,13 @@ class Api:
         nucleo.cancelar_generacion.set()
         return True
 
+    def responder_confirmacion(self, confirmado):
+        """Respuesta del diálogo de confirmación (clic real del usuario)."""
+        global _res_confirmacion
+        _res_confirmacion = bool(confirmado)
+        _ev_confirmacion.set()
+        return True
+
 
 if __name__ == "__main__":
     # Sin un AppUserModelID propio, la barra de tareas agrupa la app bajo
@@ -212,5 +247,17 @@ if __name__ == "__main__":
     # Duerme 10s antes de empezar, así que lanzarlo aquí equivale al
     # ventana.after(1, _iniciar) de la UI vieja.
     threading.Thread(target=nucleo._indexar_pendientes_bg, daemon=True).start()
+
+    # Fase D: propuestas del heartbeat que quedaron en cola de ejecuciones
+    # anteriores → diálogo de C.3, una por una. Se lanza en el evento
+    # `loaded` (DOM listo) para que confirmacionMostrar exista sí o sí
+    # cuando el hilo pida el primer diálogo (además duerme 3s, paridad
+    # con la UI vieja). El scheduler periódico llega en el Paso 5.
+    if nucleo.HEARTBEAT_DISPONIBLE:
+        def _lanzar_propuestas(*_):
+            threading.Thread(
+                target=nucleo.procesar_propuestas_bg, args=(PUENTE,), daemon=True
+            ).start()
+        ventana.events.loaded += _lanzar_propuestas
 
     webview.start()
