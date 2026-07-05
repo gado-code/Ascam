@@ -30,6 +30,10 @@ Thumbs.db
 # Logs
 *.log
 
+# Resultados de scripts de medición (bakeoff, regresión, smoke) — regenerables
+bakeoff_c4_*.json
+smoke_out.txt
+
 # Variables de entorno
 .env
 .env.local
