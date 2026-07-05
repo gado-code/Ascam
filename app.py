@@ -17,11 +17,10 @@ La sincronización es la MISMA de asistente.py: el hilo que pide (modelo o
 propuestas) se bloquea en un Event hasta que el usuario decide, y un Lock
 serializa los dos hilos que pueden preguntar a la vez (D.3).
 
-Pendiente para el Paso 5 (paridad con asistente.py, NO olvidar):
-- Heartbeat: scheduler periódico (heartbeat.iniciar) + formatear_resultado
-  + toast winotify si la ventana está en segundo plano.
-- Renombrar/eliminar sesión (menú contextual del sidebar viejo).
-- memoria.eliminar_sesion_indexada al eliminar una sesión.
+Paso 5: scheduler periódico del heartbeat (entrega de hallazgos en el chat
++ toast winotify si la ventana está en segundo plano) y menú contextual de
+sesiones (renombrar / eliminar, con memoria.eliminar_sesion_indexada).
+Con esto la UI nueva alcanza paridad completa con asistente.py.
 """
 
 import ctypes
@@ -147,6 +146,48 @@ class PuenteUI:
 PUENTE = PuenteUI()
 
 
+# ── Fase D — Heartbeat: entrega de resultados del scheduler ───────────────────
+
+def _ventana_en_fondo():
+    """True si la app NO tiene el foco (minimizada o detrás de otra ventana).
+
+    Paridad con el heurístico de la UI vieja (state()=='iconic' o
+    focus_displayof() is None). document.hasFocus() cubre ambos casos en
+    WebView2; ante cualquier duda se asume fondo → mejor un toast de más
+    que un hallazgo perdido.
+    """
+    try:
+        return not bool(ventana.evaluate_js("document.hasFocus()"))
+    except Exception:
+        return True
+
+
+def _entregar_resultado_heartbeat(resultado):
+    """Callback que recibe el resultado de cada ciclo (hilo del scheduler).
+
+    Extraído verbatim de asistente.py; sin ventana.after porque
+    mostrar_mensaje_heartbeat ya es seguro desde este hilo (evaluate_js).
+    """
+    print(f"[heartbeat] ciclo: {resultado}")
+    texto = nucleo.heartbeat.formatear_resultado(resultado)
+    if not texto:
+        return  # nada que reportar: silencio, sin ruido en el chat
+
+    nucleo.mostrar_mensaje_heartbeat(texto, PUENTE)
+    # Notificación nativa solo si la app está minimizada o sin foco —
+    # si el usuario está mirando el chat, el mensaje basta.
+    if _ventana_en_fondo():
+        hallazgos = resultado.get("hallazgos", [])
+        resumen = hallazgos[0] if hallazgos else \
+            "Tienes propuestas pendientes de confirmar."
+        # El toast lanza un proceso de Windows: fuera del hilo del scheduler.
+        threading.Thread(
+            target=nucleo.heartbeat.notificar_windows,
+            args=("Ascam — revisión automática", resumen),
+            daemon=True,
+        ).start()
+
+
 def _fecha_local(creada):
     """SQLite guarda CURRENT_TIMESTAMP en UTC; para MOSTRAR se pasa a local.
 
@@ -223,6 +264,22 @@ class Api:
         _ev_confirmacion.set()
         return True
 
+    def renombrar_sesion(self, sesion_id, nuevo_nombre):
+        """Paridad con renombrar_sesion() de asistente.py: vacío no renombra."""
+        nuevo_nombre = (nuevo_nombre or "").strip()
+        if not nuevo_nombre:
+            return {"ok": False}
+        nucleo.renombrar_sesion_db(sesion_id, nuevo_nombre)
+        return {"ok": True, "nombre": nuevo_nombre}
+
+    def eliminar_sesion(self, sesion_id):
+        """Borra la sesión (DB + índice semántico). La confirmación ya
+        ocurrió en el frontend; la selección de la siguiente la hace JS."""
+        if nucleo._generacion_activa.is_set():
+            return {"ocupado": True}
+        nucleo.eliminar_sesion(sesion_id)
+        return {"ok": True}
+
 
 if __name__ == "__main__":
     # Sin un AppUserModelID propio, la barra de tareas agrupa la app bajo
@@ -248,16 +305,17 @@ if __name__ == "__main__":
     # ventana.after(1, _iniciar) de la UI vieja.
     threading.Thread(target=nucleo._indexar_pendientes_bg, daemon=True).start()
 
-    # Fase D: propuestas del heartbeat que quedaron en cola de ejecuciones
-    # anteriores → diálogo de C.3, una por una. Se lanza en el evento
-    # `loaded` (DOM listo) para que confirmacionMostrar exista sí o sí
-    # cuando el hilo pida el primer diálogo (además duerme 3s, paridad
-    # con la UI vieja). El scheduler periódico llega en el Paso 5.
+    # Fase D: heartbeat — primero las propuestas que quedaron en cola de
+    # ejecuciones anteriores (diálogo de C.3, una por una), luego el
+    # scheduler periódico. Ambos en el evento `loaded` (DOM listo) para
+    # que confirmacionMostrar/mensajeAsistente existan sí o sí cuando un
+    # hilo los invoque. Hilos daemon: mueren con la app (paridad D.3).
     if nucleo.HEARTBEAT_DISPONIBLE:
-        def _lanzar_propuestas(*_):
+        def _lanzar_heartbeat(*_):
             threading.Thread(
                 target=nucleo.procesar_propuestas_bg, args=(PUENTE,), daemon=True
             ).start()
-        ventana.events.loaded += _lanzar_propuestas
+            nucleo.heartbeat.iniciar(_entregar_resultado_heartbeat)
+        ventana.events.loaded += _lanzar_heartbeat
 
     webview.start()

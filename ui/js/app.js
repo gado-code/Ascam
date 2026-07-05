@@ -78,6 +78,7 @@ function renderSesiones(sesiones) {
     item.appendChild(span);
 
     item.addEventListener("click", () => seleccionarSesion(s.id));
+    item.addEventListener("contextmenu", (e) => abrirMenuSesion(e, s.id, s.nombre));
     listaSesiones.appendChild(item);
   }
 }
@@ -214,34 +215,166 @@ function mensajeAsistente(texto) {
   scrollAlFondo();
 }
 
-/* ── Diálogo de confirmación (C.3) — invocado desde Python ───────────────── */
+/* ── Diálogo de confirmación (C.3) ────────────────────────────────────────
+ * Dos orígenes comparten el mismo recuadro coral:
+ *  - Python (pedir_confirmacion): la respuesta viaja por
+ *    pywebview.api.responder_confirmacion → Event bloqueado en el hilo.
+ *  - Local (eliminar sesión): la respuesta resuelve una Promise JS.
+ * confirmacionResolver !== null distingue el origen. Si Python pide un
+ * diálogo mientras hay uno local abierto, el local se cancela (pierde):
+ * la confirmación del modelo/heartbeat nunca debe quedar esperando. */
 
 const veloConfirmacion  = document.getElementById("velo-confirmacion");
 const textoConfirmacion = document.getElementById("texto-confirmacion");
 const btnCancelar       = document.getElementById("btn-cancelar");
 const btnConfirmar      = document.getElementById("btn-confirmar");
 
+let confirmacionResolver = null; // Promise pendiente del origen local
+
 function confirmacionMostrar(descripcion) {
+  if (confirmacionResolver) {
+    const resolver = confirmacionResolver;
+    confirmacionResolver = null;
+    resolver(false);
+  }
   textoConfirmacion.textContent = descripcion;
   veloConfirmacion.classList.remove("oculto");
   btnCancelar.focus(); // foco en la opción segura, nunca en Confirmar
 }
 
+function confirmarLocal(descripcion) {
+  return new Promise((resolve) => {
+    confirmacionResolver = resolve;
+    textoConfirmacion.textContent = descripcion;
+    veloConfirmacion.classList.remove("oculto");
+    btnCancelar.focus();
+  });
+}
+
 function responderConfirmacion(valor) {
   // Guarda contra respuestas dobles (clic + Escape): solo responde si el
-  // diálogo está visible; Python espera exactamente una respuesta por diálogo.
+  // diálogo está visible; cada diálogo espera exactamente una respuesta.
   if (veloConfirmacion.classList.contains("oculto")) return;
   veloConfirmacion.classList.add("oculto");
-  pywebview.api.responder_confirmacion(valor);
+  if (confirmacionResolver) {
+    const resolver = confirmacionResolver;
+    confirmacionResolver = null;
+    resolver(valor);
+  } else {
+    pywebview.api.responder_confirmacion(valor);
+  }
 }
 
 btnCancelar.addEventListener("click", () => responderConfirmacion(false));
 btnConfirmar.addEventListener("click", () => responderConfirmacion(true));
 
 // Escape = cancelar (paridad con cerrar el CTkToplevel viejo, cuyo
-// WM_DELETE_WINDOW iba al path de cancelar).
+// WM_DELETE_WINDOW iba al path de cancelar). Cubre los tres diálogos.
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") responderConfirmacion(false);
+  if (e.key !== "Escape") return;
+  responderConfirmacion(false);
+  responderRenombrar(null);
+  cerrarMenuSesion();
+});
+
+/* ── Menú contextual de sesión + renombrar / eliminar ────────────────────── */
+
+const menuSesion        = document.getElementById("menu-sesion");
+const veloRenombrar     = document.getElementById("velo-renombrar");
+const textoRenombrar    = document.getElementById("texto-renombrar");
+const entradaRenombrar  = document.getElementById("entrada-renombrar");
+
+let menuSesionId = null;
+let menuSesionNombre = null;
+let renombrarResolver = null;
+
+function abrirMenuSesion(e, id, nombre) {
+  e.preventDefault();
+  if (generando) return; // paridad con bloquear_sidebar()
+  menuSesionId = id;
+  menuSesionNombre = nombre;
+  menuSesion.classList.remove("oculto");
+  // Pegado al cursor, sin salirse de la ventana
+  const r = menuSesion.getBoundingClientRect();
+  menuSesion.style.left = Math.min(e.clientX, window.innerWidth - r.width - 8) + "px";
+  menuSesion.style.top  = Math.min(e.clientY, window.innerHeight - r.height - 8) + "px";
+}
+
+function cerrarMenuSesion() {
+  menuSesion.classList.add("oculto");
+}
+
+document.addEventListener("click", cerrarMenuSesion);
+window.addEventListener("blur", cerrarMenuSesion);
+
+function pedirNombre(actual) {
+  return new Promise((resolve) => {
+    renombrarResolver = resolve;
+    textoRenombrar.textContent = `Nuevo nombre para '${actual}':`;
+    entradaRenombrar.value = actual;
+    veloRenombrar.classList.remove("oculto");
+    entradaRenombrar.focus();
+    entradaRenombrar.select();
+  });
+}
+
+function responderRenombrar(valor) {
+  if (veloRenombrar.classList.contains("oculto")) return;
+  veloRenombrar.classList.add("oculto");
+  if (renombrarResolver) {
+    const resolver = renombrarResolver;
+    renombrarResolver = null;
+    resolver(valor);
+  }
+}
+
+document.getElementById("btn-renombrar-cancelar")
+  .addEventListener("click", () => responderRenombrar(null));
+document.getElementById("btn-renombrar-aceptar")
+  .addEventListener("click", () => responderRenombrar(entradaRenombrar.value));
+entradaRenombrar.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") responderRenombrar(entradaRenombrar.value);
+});
+
+document.getElementById("menu-renombrar").addEventListener("click", async () => {
+  const id = menuSesionId, actual = menuSesionNombre;
+  cerrarMenuSesion();
+  const nuevo = await pedirNombre(actual);
+  if (!nuevo || !nuevo.trim()) return; // paridad: vacío no renombra
+  const r = await pywebview.api.renombrar_sesion(id, nuevo.trim());
+  if (!r || !r.ok) return;
+  renderSesiones(await pywebview.api.listar_sesiones());
+  if (id === sesionActivaId) sesionNombre.textContent = r.nombre;
+});
+
+document.getElementById("menu-eliminar").addEventListener("click", async () => {
+  const id = menuSesionId, nombre = menuSesionNombre;
+  cerrarMenuSesion();
+  // Mismo texto que el messagebox de la UI vieja; recuadro coral porque
+  // eliminar una sesión es destructivo.
+  const ok = await confirmarLocal(
+    `¿Seguro que quieres eliminar '${nombre}'?\n\nEsta acción no se puede deshacer.`);
+  if (!ok) return;
+  const r = await pywebview.api.eliminar_sesion(id);
+  if (!r || r.ocupado) return;
+  const sesiones = await pywebview.api.listar_sesiones();
+  if (id === sesionActivaId) {
+    // Paridad con eliminar_sesion(): pasar a la más reciente o crear una.
+    if (sesiones.length > 0) {
+      renderSesiones(sesiones);
+      await seleccionarSesion(sesiones[0].id);
+    } else {
+      await nuevaSesion();
+    }
+  } else {
+    renderSesiones(sesiones);
+  }
+});
+
+// Sin menú contextual del navegador (Recargar, Inspeccionar…): esto es una
+// app, no una página. Los inputs lo conservan (copiar/pegar).
+document.addEventListener("contextmenu", (e) => {
+  if (!e.target.closest("input")) e.preventDefault();
 });
 
 /* ── Arranque ────────────────────────────────────────────────────────────── */

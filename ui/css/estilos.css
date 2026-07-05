@@ -286,3 +286,76 @@ html, body {
   background: var(--coral);
   color: #FFFFFF;
 }
+
+/* Botón de acción no destructiva en diálogos neutros (Aceptar): negro
+   sólido, misma jerarquía que el botón de enviar. */
+.btn-oscuro {
+  padding: 8px 16px;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--texto);
+  background: var(--texto);
+  color: #FFFFFF;
+}
+
+/* ── Menú contextual de sesión ────────────────────────────────────────────── */
+
+.menu-contextual {
+  position: fixed;
+  z-index: 20;
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 6px;
+  padding: 4px;
+  min-width: 140px;
+}
+
+.menu-contextual.oculto { display: none; }
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.menu-item:hover { background: var(--fila-seleccionada); }
+
+.menu-item .icono { color: var(--texto-secundario); }
+
+/* ── Diálogo neutro (renombrar) ───────────────────────────────────────────── */
+
+.dialogo-neutro {
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 8px;
+  padding: 20px 24px;
+  width: min(400px, calc(100vw - 48px));
+}
+
+.titulo-neutro {
+  color: var(--texto-secundario);
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+
+#entrada-renombrar {
+  width: 100%;
+  padding: 9px 12px;
+  margin-bottom: 18px;
+  font: inherit;
+  color: var(--texto);
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 8px;
+  outline: none;
+}
+
+#entrada-renombrar:focus { border-color: rgba(0, 0, 0, 0.3); }

@@ -352,6 +352,15 @@ def activar_sesion(sesion_id):
     return mensajes
 
 
+def eliminar_sesion(sesion_id):
+    """Parte NO visual de eliminar_sesion() de asistente.py: borra de la DB
+    y saca la sesión del índice de memoria semántica. La selección de la
+    siguiente sesión la orquesta la capa de UI."""
+    eliminar_sesion_db(sesion_id)
+    if MEMORIA_DISPONIBLE:
+        memoria.eliminar_sesion_indexada(sesion_id)
+
+
 # ── Parser y validación de tool-calls (extraído verbatim de asistente.py) ─────
 
 def _parsear_tool_calls_texto(content: str) -> list:
