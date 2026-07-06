@@ -6,5 +6,8 @@ ollama>=0.5.0
 chromadb>=1.0.0
 schedule>=1.2.0
 winotify>=1.1.0
+# Fase G: frontmatter de Obsidian (obsidian_actualizar_frontmatter).
+# Ya venía instalada como dependencia transitiva de chromadb.
+pyyaml>=6.0
 # Solo para regenerar los íconos (generar_icono.py), no para correr la app:
 # pillow

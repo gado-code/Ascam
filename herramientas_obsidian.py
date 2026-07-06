@@ -26,8 +26,17 @@ Fase G (nivel 3-4) añade consciencia de wikilinks: helpers que detectan
 `![[...]]`) y la herramienta de solo lectura obsidian_listar_enlaces.
 Los helpers también alimentan la verificación de integridad de enlaces
 de las operaciones destructivas (mover/renombrar/borrar).
+
+Fase G suma además las primeras herramientas DESTRUCTIVAS de Obsidian
+(pasan por el gate de confirmación de C.3, decorador incluido):
+  - obsidian_editar_nota          : reemplaza el contenido de una nota existente
+  - obsidian_actualizar_frontmatter: modifica los metadatos YAML preservando
+                                     los campos no mencionados (crea el bloque
+                                     si la nota no tiene frontmatter)
 """
 
+import functools
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -484,6 +493,258 @@ def obsidian_listar_enlaces(nombre_o_ruta: str) -> dict:
     }
 
 
+# ── Fase G — Herramientas destructivas: editar y frontmatter ──────────────────
+
+def _requiere_confirmacion(fn):
+    """Bloquea la ejecución de `fn` salvo que se reciba confirmado=True real.
+
+    COPIA VERBATIM de herramientas.requiere_confirmacion (C.3) — mantener en
+    sync. No se importa de herramientas.py a propósito: ese módulo importa
+    este al final para fusionar el registro, así que un import en la otra
+    dirección al cargarse rompería `import herramientas_obsidian` directo
+    (tests) con herramientas.py a medio inicializar. Mismas garantías:
+    confirmado es keyword-only y functools.wraps oculta el parámetro de la
+    firma visible — el modelo no puede inyectarlo en sus args.
+    """
+    @functools.wraps(fn)
+    def wrapper(*args, confirmado: bool = False, **kwargs):
+        if not confirmado:
+            raise PermissionError(
+                f"'{fn.__name__}' es una acción destructiva y requiere "
+                "confirmación explícita (confirmado=True). No se ejecutó nada."
+            )
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def _escribir_sin_crear(ruta: Path, contenido: str):
+    """Sobrescribe una nota EXISTENTE; jamás crea el archivo.
+
+    open('r+') es el espejo del open('x') de obsidian_crear_nota: si la nota
+    desapareció entre la resolución y la escritura, falla con
+    FileNotFoundError en vez de crear un archivo nuevo por accidente.
+    """
+    with ruta.open("r+", encoding="utf-8", newline="\n") as f:
+        f.seek(0)
+        f.write(contenido)
+        f.truncate()
+
+
+@_requiere_confirmacion
+def obsidian_editar_nota(nombre_o_ruta: str, contenido_nuevo: str) -> dict:
+    """Reemplaza el contenido COMPLETO de una nota existente del vault."""
+    vault = _vault()
+    if vault is None:
+        return _error_vault()
+
+    ruta, relativa, error = _resolver_nota(vault, nombre_o_ruta)
+    if error:
+        # Nota inexistente/ambigua → rechazo claro; NUNCA se crea por accidente
+        # (para crear notas existe obsidian_crear_nota).
+        return error
+
+    try:
+        anterior = _leer_texto(ruta)
+        _escribir_sin_crear(ruta, contenido_nuevo)
+    except FileNotFoundError:
+        return {"error": (f"La nota '{relativa.as_posix()}' desapareció antes "
+                          "de poder editarla. No se creó ni escribió nada.")}
+    except OSError as e:
+        return {"error": f"No se pudo editar '{relativa.as_posix()}': {e}"}
+
+    return {
+        "ok": True,
+        "nombre": ruta.stem,
+        "ruta": relativa.as_posix(),
+        "caracteres_antes": len(anterior),
+        "caracteres_despues": len(contenido_nuevo),
+    }
+
+
+# Frontmatter = bloque YAML delimitado por '---' en la PRIMERA línea del
+# archivo y una línea '---' de cierre. Tolera BOM, CRLF y el bloque vacío
+# ('---' seguido de '---'). DOTALL: el cuerpo YAML abarca varias líneas.
+_FRONTMATTER_RE = re.compile(
+    r"\A\ufeff?---[ \t]*\r?\n(?:(?P<yaml>.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)",
+    re.DOTALL,
+)
+
+
+def _separar_frontmatter(contenido: str):
+    """Divide una nota en (frontmatter_dict | None, cuerpo, error | None).
+
+    None como primer elemento = la nota no tiene frontmatter. Si el bloque
+    existe pero su YAML es inválido o no es un mapeo clave→valor, se devuelve
+    un error y NO se toca nada — reescribir un bloque que no entendemos
+    destruiría datos del usuario.
+    """
+    m = _FRONTMATTER_RE.match(contenido)
+    if not m:
+        return None, contenido, None
+
+    import yaml  # perezoso: igual que los imports dentro de herramientas.py
+
+    try:
+        datos = yaml.safe_load(m.group("yaml") or "")
+    except yaml.YAMLError as e:
+        return None, contenido, f"el frontmatter tiene YAML inválido: {e}"
+    if datos is None:
+        datos = {}
+    if not isinstance(datos, dict):
+        return None, contenido, (
+            "el frontmatter no es un mapeo clave: valor "
+            f"(es {type(datos).__name__}); no se modifica."
+        )
+    return datos, contenido[m.end():], None
+
+
+@_requiere_confirmacion
+def obsidian_actualizar_frontmatter(nombre_o_ruta: str, campos: dict) -> dict:
+    """Actualiza los metadatos YAML de una nota preservando el resto.
+
+    Campos no mencionados se conservan (valor y orden); un campo con valor
+    null se ELIMINA. Si la nota no tiene frontmatter, se crea el bloque
+    (mismo comportamiento que la app de Obsidian al añadir una propiedad).
+    Limitación documentada: los comentarios YAML dentro del bloque no
+    sobreviven al re-serializado.
+    """
+    vault = _vault()
+    if vault is None:
+        return _error_vault()
+
+    try:
+        import yaml
+    except ImportError:
+        return {"error": ("pyyaml no está instalado; es necesario para editar "
+                          "frontmatter (pip install pyyaml).")}
+
+    # El modelo a veces manda el objeto como string JSON en vez de dict.
+    if isinstance(campos, str):
+        try:
+            campos = json.loads(campos)
+        except json.JSONDecodeError:
+            return {"error": "El parámetro 'campos' no es un objeto válido."}
+    if not isinstance(campos, dict) or not campos:
+        return {"error": ("El parámetro 'campos' debe ser un objeto con al "
+                          "menos un campo, p.ej. {\"tags\": [\"uni\"]}.")}
+
+    ruta, relativa, error = _resolver_nota(vault, nombre_o_ruta)
+    if error:
+        return error
+
+    try:
+        contenido = _leer_texto(ruta)
+    except OSError as e:
+        return {"error": f"No se pudo leer '{relativa.as_posix()}': {e}"}
+
+    datos, cuerpo, error_fm = _separar_frontmatter(contenido)
+    if error_fm:
+        return {"error": f"No se tocó '{relativa.as_posix()}': {error_fm}"}
+
+    creado = datos is None
+    yaml_original = "" if creado else (
+        _FRONTMATTER_RE.match(contenido).group("yaml") or "")
+    tenia_comentarios = "#" in yaml_original
+    datos = {} if creado else datos
+
+    establecidos, eliminados = [], []
+    for clave, valor in campos.items():
+        clave = str(clave)
+        if valor is None:
+            if clave in datos:
+                del datos[clave]
+                eliminados.append(clave)
+        else:
+            datos[clave] = valor
+            establecidos.append(clave)
+
+    if datos:
+        try:
+            bloque = yaml.safe_dump(
+                datos, sort_keys=False, allow_unicode=True,
+                default_flow_style=False,
+            )
+        except yaml.YAMLError as e:
+            return {"error": f"Los campos no son serializables a YAML: {e}"}
+        nuevo = f"---\n{bloque}---\n{cuerpo}"
+    else:
+        nuevo = cuerpo  # se eliminaron todos los campos: bloque fuera
+
+    try:
+        _escribir_sin_crear(ruta, nuevo)
+    except FileNotFoundError:
+        return {"error": (f"La nota '{relativa.as_posix()}' desapareció antes "
+                          "de poder escribirla. No se creó nada.")}
+    except OSError as e:
+        return {"error": f"No se pudo escribir '{relativa.as_posix()}': {e}"}
+
+    resultado = {
+        "ok": True,
+        "nombre": ruta.stem,
+        "ruta": relativa.as_posix(),
+        "frontmatter_creado": creado,
+        "campos_establecidos": establecidos,
+        "campos_eliminados": eliminados,
+    }
+    if tenia_comentarios:
+        resultado["aviso"] = ("El bloque YAML tenía comentarios (#) y el "
+                              "re-serializado no los preserva.")
+    return resultado
+
+
+# ── Fase G — Descripciones humanas para el diálogo de confirmación (C.3) ──────
+#
+# A diferencia de las lambdas de herramientas.py, estas descripciones LEEN el
+# vault en el momento del diálogo (solo lectura, milisegundos) para que el
+# usuario decida con la información real. Son defensivas: si algo falla, se
+# degrada a una descripción genérica — el diálogo debe abrirse sí o sí.
+
+def _desc_editar_nota(args: dict) -> str:
+    nombre = str(args.get("nombre_o_ruta", "?"))
+    nuevo = str(args.get("contenido_nuevo") or "")
+    desc = (f"Reemplazar TODO el contenido de la nota '{nombre}' de Obsidian "
+            f"con un texto nuevo de {len(nuevo)} caracteres.")
+    try:
+        vault = _vault()
+        if vault is not None:
+            ruta, _relativa, error = _resolver_nota(vault, nombre)
+            if error is None:
+                desc += (f" El contenido actual "
+                         f"({len(_leer_texto(ruta))} caracteres) se perderá.")
+    except Exception:
+        pass
+    return desc
+
+
+def _desc_actualizar_frontmatter(args: dict) -> str:
+    nombre = str(args.get("nombre_o_ruta", "?"))
+    campos = args.get("campos")
+    if isinstance(campos, str):
+        try:
+            campos = json.loads(campos)
+        except json.JSONDecodeError:
+            campos = None
+    partes = []
+    if isinstance(campos, dict):
+        for clave, valor in campos.items():
+            partes.append(f"eliminar '{clave}'" if valor is None
+                          else f"{clave} = {valor!r}")
+    detalle = "; ".join(partes) if partes else "(campos no legibles)"
+    desc = (f"Actualizar el frontmatter (metadatos YAML) de la nota "
+            f"'{nombre}': {detalle}.")
+    try:
+        vault = _vault()
+        if vault is not None:
+            ruta, _relativa, error = _resolver_nota(vault, nombre)
+            if error is None:
+                datos, _cuerpo, _err = _separar_frontmatter(_leer_texto(ruta))
+                if datos is None:
+                    desc += " La nota no tiene frontmatter: se creará el bloque."
+    except Exception:
+        pass
+    return desc
+
+
 # ── Registro (se fusiona en TOOL_REGISTRY desde herramientas.py) ───────────────
 #
 # Todas son destructiva=False: solo leen o crean contenido nuevo; la creación
@@ -515,6 +776,19 @@ OBSIDIAN_TOOL_REGISTRY: dict = {
         "fn": obsidian_listar_enlaces,
         "destructiva": False,
         "descripcion_humana": lambda _: "",
+    },
+    # Fase G — destructivas: modifican contenido real del vault. Doble capa:
+    # destructiva=True dispara el diálogo de C.3 y el decorador
+    # _requiere_confirmacion bloquea cualquier llamada sin confirmado=True.
+    "obsidian_editar_nota": {
+        "fn": obsidian_editar_nota,
+        "destructiva": True,
+        "descripcion_humana": _desc_editar_nota,
+    },
+    "obsidian_actualizar_frontmatter": {
+        "fn": obsidian_actualizar_frontmatter,
+        "destructiva": True,
+        "descripcion_humana": _desc_actualizar_frontmatter,
     },
 }
 
@@ -642,6 +916,77 @@ OBSIDIAN_TOOLS: list = [
                     }
                 },
                 "required": ["nombre_o_ruta"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_editar_nota",
+            "description": (
+                "Reemplaza el contenido COMPLETO de una nota EXISTENTE del "
+                "vault de Obsidian. El usuario debe confirmar antes de que se "
+                "ejecute. Falla con error si la nota no existe (para crear "
+                "notas nuevas usa obsidian_crear_nota). Úsala cuando el "
+                "usuario pida reescribir, corregir o reemplazar el contenido "
+                "de una nota; lee antes la nota con obsidian_leer_nota si "
+                "necesitas conservar partes del contenido actual."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nombre_o_ruta": {
+                        "type": "string",
+                        "description": (
+                            "Nombre de la nota (con o sin .md) o su ruta "
+                            "relativa dentro del vault."
+                        ),
+                    },
+                    "contenido_nuevo": {
+                        "type": "string",
+                        "description": (
+                            "Contenido Markdown que reemplazará TODO el "
+                            "contenido actual de la nota."
+                        ),
+                    },
+                },
+                "required": ["nombre_o_ruta", "contenido_nuevo"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_actualizar_frontmatter",
+            "description": (
+                "Modifica los metadatos YAML (frontmatter) de una nota de "
+                "Obsidian sin tocar el resto del contenido. Los campos no "
+                "mencionados se preservan; un campo con valor null se "
+                "elimina; si la nota no tiene frontmatter, se crea el bloque. "
+                "El usuario debe confirmar antes de que se ejecute. Úsala "
+                "cuando el usuario pida cambiar tags, estado, fechas u otros "
+                "metadatos de una nota."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nombre_o_ruta": {
+                        "type": "string",
+                        "description": (
+                            "Nombre de la nota (con o sin .md) o su ruta "
+                            "relativa dentro del vault."
+                        ),
+                    },
+                    "campos": {
+                        "type": "object",
+                        "description": (
+                            "Objeto con los campos a establecer, p.ej. "
+                            '{"tags": ["uni"], "estado": "cerrado"}. '
+                            "Un valor null elimina ese campo."
+                        ),
+                    },
+                },
+                "required": ["nombre_o_ruta", "campos"],
             },
         },
     },

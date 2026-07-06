@@ -5,6 +5,8 @@ test_obsidian_avanzado.py — Tests de Obsidian nivel 3-4 (Fase G)
 Commit 1: helpers de wikilinks (_parsear_wikilink, _extraer_wikilinks,
 _enlace_apunta_a, _notas_que_enlazan, _resolver_nota) y la herramienta
 de solo lectura obsidian_listar_enlaces.
+Commit 2: obsidian_editar_nota y obsidian_actualizar_frontmatter
+(destructivas: gate de C.3 verificado — sin confirmado=True no ejecutan).
 
 Mismo patrón que test_obsidian.py (D.1): vault TEMPORAL con tempfile,
 VAULT_PATH sobrescrito por escenario, 100 % offline. El vault real del
@@ -23,11 +25,16 @@ if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8
 
 import herramientas_obsidian as ho
 from herramientas_obsidian import (
+    _desc_actualizar_frontmatter,
+    _desc_editar_nota,
     _enlace_apunta_a,
     _extraer_wikilinks,
     _notas_que_enlazan,
     _parsear_wikilink,
     _resolver_nota,
+    _separar_frontmatter,
+    obsidian_actualizar_frontmatter,
+    obsidian_editar_nota,
     obsidian_listar_enlaces,
 )
 
@@ -266,6 +273,152 @@ def test_registro_integrado(vault: Path):
           r.get("total_entrantes") == 3 and "error" not in r, f"resultado: {r}")
 
 
+def test_editar_nota(vault: Path):
+    seccion("obsidian_editar_nota: gate C.3 + reemplazo + anti-creación")
+
+    from herramientas import ejecutar_herramienta
+
+    (vault / "Editable.md").write_text("contenido original", encoding="utf-8")
+
+    # capa 2 de seguridad: llamada directa sin confirmado → PermissionError
+    bloqueada = False
+    try:
+        obsidian_editar_nota("Editable", "pisado")
+    except PermissionError:
+        bloqueada = True
+    check("llamada directa sin confirmado → PermissionError", bloqueada)
+
+    r = ejecutar_herramienta("obsidian_editar_nota",
+                             {"nombre_o_ruta": "Editable", "contenido_nuevo": "pisado"})
+    check("ejecutar_herramienta sin confirmar → bloqueado_por_seguridad",
+          r.get("bloqueado_por_seguridad") is True, f"resultado: {r}")
+    check("el contenido original sigue intacto tras el bloqueo",
+          (vault / "Editable.md").read_text(encoding="utf-8") == "contenido original")
+
+    r = ejecutar_herramienta(
+        "obsidian_editar_nota",
+        {"nombre_o_ruta": "Editable", "contenido_nuevo": "contenido nuevo"},
+        confirmado=True,
+    )
+    check("con confirmado=True: ok con caracteres antes/después",
+          r.get("ok") is True and r.get("caracteres_antes") == 18
+          and r.get("caracteres_despues") == 15, f"resultado: {r}")
+    check("el archivo quedó con el contenido nuevo",
+          (vault / "Editable.md").read_text(encoding="utf-8") == "contenido nuevo")
+
+    r = obsidian_editar_nota("Fantasma", "lo que sea", confirmado=True)
+    check("nota inexistente → error claro", "error" in r and "No existe" in r["error"],
+          f"resultado: {r}")
+    check("y NO se creó el archivo por accidente",
+          not (vault / "Fantasma.md").exists())
+
+    desc = _desc_editar_nota({"nombre_o_ruta": "Editable", "contenido_nuevo": "abc"})
+    check("descripción del diálogo: menciona la nota y los caracteres actuales",
+          "Editable" in desc and "3 caracteres" in desc and "15 caracteres" in desc,
+          f"desc: {desc}")
+
+
+def test_frontmatter(vault: Path):
+    seccion("obsidian_actualizar_frontmatter: preservación, null, creación")
+
+    import yaml
+    from herramientas import ejecutar_herramienta
+
+    (vault / "Con FM.md").write_text(
+        "---\ntitulo: Redes\ntags:\n- uni\nestado: activo\n---\n# Cuerpo\n\nTexto.",
+        encoding="utf-8",
+    )
+
+    r = ejecutar_herramienta(
+        "obsidian_actualizar_frontmatter",
+        {"nombre_o_ruta": "Con FM", "campos": {"estado": "cerrado", "prioridad": 2}},
+    )
+    check("sin confirmar → bloqueado_por_seguridad",
+          r.get("bloqueado_por_seguridad") is True, f"resultado: {r}")
+
+    r = obsidian_actualizar_frontmatter(
+        "Con FM", {"estado": "cerrado", "prioridad": 2}, confirmado=True)
+    check("actualiza: ok, frontmatter_creado=False, campos establecidos",
+          r.get("ok") is True and r.get("frontmatter_creado") is False
+          and set(r.get("campos_establecidos", [])) == {"estado", "prioridad"},
+          f"resultado: {r}")
+
+    texto = (vault / "Con FM.md").read_text(encoding="utf-8")
+    datos, cuerpo, err = _separar_frontmatter(texto)
+    check("campos no mencionados preservados (titulo, tags)",
+          datos.get("titulo") == "Redes" and datos.get("tags") == ["uni"],
+          f"datos: {datos}")
+    check("campo actualizado y campo nuevo presentes",
+          datos.get("estado") == "cerrado" and datos.get("prioridad") == 2)
+    check("orden preservado: titulo antes que estado; prioridad al final",
+          texto.index("titulo:") < texto.index("estado:") < texto.index("prioridad:"))
+    check("el cuerpo quedó intacto", cuerpo == "# Cuerpo\n\nTexto.")
+
+    r = obsidian_actualizar_frontmatter("Con FM", {"prioridad": None}, confirmado=True)
+    check("valor null elimina el campo",
+          r.get("campos_eliminados") == ["prioridad"], f"resultado: {r}")
+    datos, _, _ = _separar_frontmatter((vault / "Con FM.md").read_text(encoding="utf-8"))
+    check("prioridad ya no está; el resto sigue",
+          "prioridad" not in datos and datos.get("estado") == "cerrado")
+
+    # nota SIN frontmatter → se crea el bloque (decisión confirmada)
+    (vault / "Sin FM.md").write_text("Solo cuerpo.", encoding="utf-8")
+    desc = _desc_actualizar_frontmatter(
+        {"nombre_o_ruta": "Sin FM", "campos": {"tags": ["uni"]}})
+    check("descripción del diálogo avisa que se creará el bloque",
+          "se creará" in desc, f"desc: {desc}")
+    r = obsidian_actualizar_frontmatter("Sin FM", {"tags": ["uni"]}, confirmado=True)
+    texto = (vault / "Sin FM.md").read_text(encoding="utf-8")
+    check("frontmatter_creado=True y el bloque quedó al inicio",
+          r.get("frontmatter_creado") is True and texto.startswith("---\n"),
+          f"resultado: {r}; texto: {texto!r}")
+    datos, cuerpo, _ = _separar_frontmatter(texto)
+    check("bloque nuevo legible y cuerpo original intacto",
+          datos == {"tags": ["uni"]} and cuerpo == "Solo cuerpo.", f"texto: {texto!r}")
+
+    # YAML inválido → no tocar nada
+    original = "---\n: :\n  - roto: [\n---\ncuerpo"
+    (vault / "FM Roto.md").write_text(original, encoding="utf-8")
+    r = obsidian_actualizar_frontmatter("FM Roto", {"a": 1}, confirmado=True)
+    check("frontmatter inválido → error sin tocar el archivo",
+          "error" in r
+          and (vault / "FM Roto.md").read_text(encoding="utf-8") == original,
+          f"resultado: {r}")
+
+    # campos como string JSON (el modelo a veces manda el objeto serializado)
+    r = obsidian_actualizar_frontmatter(
+        "Con FM", '{"revisado": true}', confirmado=True)
+    check("campos como string JSON → se acepta",
+          r.get("ok") is True and r.get("campos_establecidos") == ["revisado"],
+          f"resultado: {r}")
+
+    r = obsidian_actualizar_frontmatter("Con FM", {}, confirmado=True)
+    check("campos vacío → error claro, sin escribir", "error" in r, f"resultado: {r}")
+
+    # comentarios YAML → aviso de que no se preservan
+    (vault / "FM Comentado.md").write_text(
+        "---\n# comentario\nclave: valor\n---\ncuerpo", encoding="utf-8")
+    r = obsidian_actualizar_frontmatter("FM Comentado", {"otra": 1}, confirmado=True)
+    check("frontmatter con comentarios → resultado incluye aviso",
+          r.get("ok") is True and "coment" in r.get("aviso", "").lower(),
+          f"resultado: {r}")
+
+
+def test_registro_destructivas(vault: Path):
+    seccion("Registro: las 2 nuevas son destructiva=True con schema")
+
+    from herramientas import TOOL_REGISTRY, TOOLS
+
+    for nombre in ("obsidian_editar_nota", "obsidian_actualizar_frontmatter"):
+        check(f"{nombre}: en TOOL_REGISTRY con destructiva=True",
+              TOOL_REGISTRY.get(nombre, {}).get("destructiva") is True)
+        check(f"{nombre}: tiene schema en TOOLS",
+              nombre in {t["function"]["name"] for t in TOOLS})
+        desc = TOOL_REGISTRY[nombre]["descripcion_humana"]({})
+        check(f"{nombre}: descripcion_humana no crashea con args vacíos",
+              isinstance(desc, str) and len(desc) > 0, f"desc: {desc!r}")
+
+
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 def main():
@@ -289,6 +442,9 @@ def main():
             test_resolver_nota(vault)
             test_listar_enlaces(vault)
             test_registro_integrado(vault)
+            test_editar_nota(vault)
+            test_frontmatter(vault)
+            test_registro_destructivas(vault)
         finally:
             ho.VAULT_PATH = vault_real
 
@@ -300,7 +456,7 @@ def main():
     print(f"\n{'═' * 60}")
     print(f"  {NEGRITA}RESUMEN: {passed}/{total} checks{RESET}")
     if passed == total:
-        print(f"  {VERDE}{NEGRITA}✔ TODO OK — wikilinks y listar_enlaces listos{RESET}")
+        print(f"  {VERDE}{NEGRITA}✔ TODO OK — Obsidian nivel 3-4 al día{RESET}")
     else:
         print(f"  {ROJO}{NEGRITA}✘ HAY FALLOS — revisar arriba{RESET}")
         for nombre, ok_, _ in _resultados:
