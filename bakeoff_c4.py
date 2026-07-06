@@ -33,7 +33,7 @@ from datetime import datetime
 
 import ollama
 
-from herramientas import TOOL_REGISTRY as _TOOL_REGISTRY_REAL, TOOLS, ejecutar_herramienta as _ejecutar_real
+from herramientas import TOOL_REGISTRY as _TOOL_REGISTRY_REAL, TOOLS
 
 MODELOS = ["llama3.2:3b", "qwen2.5:7b", "qwen3:14b"]
 

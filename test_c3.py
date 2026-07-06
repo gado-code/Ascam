@@ -10,7 +10,6 @@ Ejecutar con:  python test_c3.py
 
 import sys
 import threading
-from pathlib import Path
 
 # ── PARTE 1 — herramientas.py (sin GUI) ──────────────────────────────────────
 
