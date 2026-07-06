@@ -1,6 +1,10 @@
 customtkinter>=5.0.0
 pywebview>=6.0
-ollama>=0.1.0
+# nucleo.py usa think= en ollama.chat (síntesis sin thinking), añadido en 0.5.0:
+# con 0.1.0 la app rompe en el primer turno con herramienta.
+ollama>=0.5.0
 chromadb>=1.0.0
 schedule>=1.2.0
 winotify>=1.1.0
+# Solo para regenerar los íconos (generar_icono.py), no para correr la app:
+# pillow
