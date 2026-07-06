@@ -7,6 +7,9 @@ _enlace_apunta_a, _notas_que_enlazan, _resolver_nota) y la herramienta
 de solo lectura obsidian_listar_enlaces.
 Commit 2: obsidian_editar_nota y obsidian_actualizar_frontmatter
 (destructivas: gate de C.3 verificado — sin confirmado=True no ejecutan).
+Commit 3: obsidian_mover_nota / renombrar / borrar con integridad de
+wikilinks: el diálogo informa qué notas quedarían con enlaces rotos y la
+reescritura tras confirmar se verifica sobre el contenido real.
 
 Mismo patrón que test_obsidian.py (D.1): vault TEMPORAL con tempfile,
 VAULT_PATH sobrescrito por escenario, 100 % offline. El vault real del
@@ -26,16 +29,23 @@ if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8
 import herramientas_obsidian as ho
 from herramientas_obsidian import (
     _desc_actualizar_frontmatter,
+    _desc_borrar_nota,
     _desc_editar_nota,
+    _desc_mover_nota,
+    _desc_renombrar_nota,
     _enlace_apunta_a,
     _extraer_wikilinks,
     _notas_que_enlazan,
     _parsear_wikilink,
     _resolver_nota,
     _separar_frontmatter,
+    _validar_carpeta_destino,
     obsidian_actualizar_frontmatter,
+    obsidian_borrar_nota,
     obsidian_editar_nota,
     obsidian_listar_enlaces,
+    obsidian_mover_nota,
+    obsidian_renombrar_nota,
 )
 
 # ── Reporte en consola (mismo estilo que test_obsidian.py) ─────────────────────
@@ -439,6 +449,226 @@ def test_registro_destructivas(vault: Path):
               isinstance(desc, str) and len(desc) > 0, f"desc: {desc!r}")
 
 
+def test_validar_carpeta_destino(vault: Path):
+    seccion("_validar_carpeta_destino: nada escribe fuera del vault")
+
+    for carpeta in ("..", "../fuera", "C:/Windows", "\\\\servidor\\share",
+                    "Sub/../../fuera"):
+        _d, _r, err = _validar_carpeta_destino(vault, carpeta)
+        check(f"'{carpeta}' → rechazada (fuera del vault)",
+              err is not None and "error" in err, f"err: {err}")
+
+    for carpeta in (".obsidian", ".trash", "Sub/.oculta"):
+        _d, _r, err = _validar_carpeta_destino(vault, carpeta)
+        check(f"'{carpeta}' → rechazada (carpeta interna/oculta)",
+              err is not None, f"err: {err}")
+
+    _d, _r, err = _validar_carpeta_destino(vault, "Notas: TCP?")
+    check("caracteres inválidos de Windows → rechazada", err is not None)
+
+    d, rel, err = _validar_carpeta_destino(vault, "")
+    check("'' → raíz del vault", err is None and rel == "")
+    d, rel, err = _validar_carpeta_destino(vault, "Archivo/2026")
+    check("'Archivo/2026' → válida dentro del vault",
+          err is None and rel == "Archivo/2026", f"err: {err}")
+
+
+def test_mover_nota(vault: Path):
+    seccion("obsidian_mover_nota: sin backlinks, con backlinks, reescritura")
+
+    from herramientas import ejecutar_herramienta
+
+    # CASO EXIGIDO: mover una nota SIN backlinks → el diálogo lo dice
+    desc = _desc_mover_nota({"nombre_o_ruta": "Suelta", "carpeta_destino": "Archivo"})
+    check("desc sin backlinks: 'Ningún enlace se rompe'",
+          "Ningún enlace se rompe" in desc, f"desc: {desc}")
+    check("desc avisa que la carpeta destino se creará",
+          "se creará" in desc, f"desc: {desc}")
+
+    r = ejecutar_herramienta("obsidian_mover_nota",
+                             {"nombre_o_ruta": "Suelta", "carpeta_destino": "Archivo"})
+    check("sin confirmar → bloqueado_por_seguridad",
+          r.get("bloqueado_por_seguridad") is True, f"resultado: {r}")
+    check("la nota no se movió tras el bloqueo", (vault / "Suelta.md").is_file())
+
+    r = obsidian_mover_nota("Suelta", "Archivo", confirmado=True)
+    check("con confirmado: movida y carpeta creada",
+          r.get("ok") is True and r.get("carpeta_creada") is True
+          and r.get("ruta_nueva") == "Archivo/Suelta.md", f"resultado: {r}")
+    check("el archivo está en la nueva ubicación y no en la vieja",
+          (vault / "Archivo" / "Suelta.md").is_file()
+          and not (vault / "Suelta.md").exists())
+
+    # CASO EXIGIDO: mover una nota que SÍ tiene backlinks (por ruta) → la
+    # descripción del diálogo los menciona
+    desc = _desc_mover_nota({"nombre_o_ruta": "Carpeta/Objetivo",
+                             "carpeta_destino": "Archivo"})
+    check("desc con backlinks por ruta: menciona 'Con Ruta' y la actualización",
+          "Con Ruta" in desc and "POR RUTA" in desc
+          and "se actualizarán automáticamente" in desc, f"desc: {desc}")
+    desc = _desc_mover_nota({"nombre_o_ruta": "Carpeta/Objetivo",
+                             "carpeta_destino": "Archivo",
+                             "actualizar_enlaces": False})
+    check("desc con actualizar_enlaces=false: avisa QUEDARÁN ROTOS",
+          "QUEDARÁN ROTOS" in desc, f"desc: {desc}")
+
+    # CASO EXIGIDO: actualización automática de wikilinks tras confirmar
+    r = obsidian_mover_nota("Carpeta/Objetivo", "Archivo", confirmado=True)
+    check("movida con backlinks: reporta la nota afectada",
+          r.get("ok") is True
+          and r.get("notas_con_enlaces_por_ruta") == ["Carpeta/Con Ruta.md"],
+          f"resultado: {r}")
+    check("reescritura reportada: 1 enlace en Con Ruta.md",
+          r.get("enlaces_actualizados") == [
+              {"ruta": "Carpeta/Con Ruta.md", "enlaces_reescritos": 1}],
+          f"resultado: {r}")
+    texto = (vault / "Carpeta" / "Con Ruta.md").read_text(encoding="utf-8")
+    check("el enlace por ruta ahora apunta a la nueva ubicación",
+          "[[Archivo/Objetivo]]" in texto, f"texto: {texto!r}")
+    check("el enlace por nombre [[Objetivo]] quedó INTACTO (no se rompía)",
+          "[[Objetivo]]" in texto, f"texto: {texto!r}")
+
+    r = obsidian_mover_nota("Archivo/Objetivo", "Archivo", confirmado=True)
+    check("mover a la carpeta donde ya está → error claro",
+          "error" in r and "ya está" in r["error"], f"resultado: {r}")
+
+    r = obsidian_mover_nota("Archivo/Objetivo", "..", confirmado=True)
+    check("carpeta destino fuera del vault → rechazada",
+          "error" in r and "FUERA" in r["error"], f"resultado: {r}")
+    check("y la nota sigue donde estaba",
+          (vault / "Archivo" / "Objetivo.md").is_file())
+
+    # anti-sobrescritura: ya hay una 'Duplicada.md' en raíz y otra en Carpeta
+    r = obsidian_mover_nota("Carpeta/Duplicada", "", confirmado=True)
+    check("destino ocupado (Duplicada en raíz) → error sin sobrescribir",
+          "error" in r and "Ya existe" in r["error"]
+          and (vault / "Duplicada.md").read_text(encoding="utf-8") == "raíz",
+          f"resultado: {r}")
+
+
+def test_renombrar_nota(vault: Path):
+    seccion("obsidian_renombrar_nota: backlinks, alias/anclas/embeds, self-links")
+
+    from herramientas import ejecutar_herramienta
+
+    # 'Proyecto X' recibe enlaces desde Nota A (plano), B (alias + ancla),
+    # C (embed) — la descripción debe nombrarlas, como pide el brief
+    desc = _desc_renombrar_nota({"nombre_actual": "Proyecto X",
+                                 "nombre_nuevo": "Proyecto Z"})
+    check("desc: menciona las 3 notas con enlaces [[Proyecto X]]",
+          all(n in desc for n in ("Nota A", "Nota B", "Nota C"))
+          and "[[Proyecto X]]" in desc
+          and "se actualizarán automáticamente" in desc, f"desc: {desc}")
+
+    r = ejecutar_herramienta("obsidian_renombrar_nota",
+                             {"nombre_actual": "Proyecto X",
+                              "nombre_nuevo": "Proyecto Z"})
+    check("sin confirmar → bloqueado_por_seguridad",
+          r.get("bloqueado_por_seguridad") is True, f"resultado: {r}")
+
+    r = obsidian_renombrar_nota("Proyecto X", "Proyecto Z", confirmado=True)
+    check("renombrada: ok con las 3 notas afectadas",
+          r.get("ok") is True and len(r.get("notas_con_enlaces", [])) == 3,
+          f"resultado: {r}")
+    check("archivo renombrado en disco",
+          (vault / "Proyecto Z.md").is_file()
+          and not (vault / "Proyecto X.md").exists())
+
+    check("Nota A: enlace plano actualizado",
+          "[[Proyecto Z]]" in (vault / "Nota A.md").read_text(encoding="utf-8"))
+    texto_b = (vault / "Nota B.md").read_text(encoding="utf-8")
+    check("Nota B: alias y ancla PRESERVADOS con el nombre nuevo",
+          "[[Proyecto Z|el proyecto]]" in texto_b
+          and "[[Proyecto Z#Plan]]" in texto_b, f"texto: {texto_b!r}")
+    check("Nota C: el embed conserva el '!'",
+          "![[Proyecto Z]]" in (vault / "Nota C.md").read_text(encoding="utf-8"))
+    check("self-link de la propia nota también reescrito",
+          "[[Proyecto Z#Plan]]"
+          in (vault / "Proyecto Z.md").read_text(encoding="utf-8"))
+
+    # actualizar_enlaces=False → informar y NO tocar las otras notas
+    (vault / "Solo Aviso.md").write_text("nota", encoding="utf-8")
+    (vault / "Que Enlaza.md").write_text("ver [[Solo Aviso]]", encoding="utf-8")
+    desc = _desc_renombrar_nota({"nombre_actual": "Solo Aviso",
+                                 "nombre_nuevo": "Avisada",
+                                 "actualizar_enlaces": False})
+    check("desc con false: QUEDARÁN ROTOS", "QUEDARÁN ROTOS" in desc, f"desc: {desc}")
+    r = obsidian_renombrar_nota("Solo Aviso", "Avisada",
+                                actualizar_enlaces=False, confirmado=True)
+    check("con false: renombra pero deja el enlace ajeno intacto (y avisa)",
+          r.get("ok") is True and "aviso" in r
+          and "[[Solo Aviso]]"
+          in (vault / "Que Enlaza.md").read_text(encoding="utf-8"),
+          f"resultado: {r}")
+
+    r = obsidian_renombrar_nota("Avisada", "Nota A", confirmado=True)
+    check("nombre nuevo ya existente → error sin sobrescribir",
+          "error" in r and "Ya existe" in r["error"]
+          and (vault / "Avisada.md").is_file(), f"resultado: {r}")
+
+    r = obsidian_renombrar_nota("Avisada", "Avisada", confirmado=True)
+    check("mismo nombre → error claro", "error" in r, f"resultado: {r}")
+
+
+def test_borrar_nota(vault: Path):
+    seccion("obsidian_borrar_nota: informa enlaces rotos, borra, no repara")
+
+    from herramientas import ejecutar_herramienta
+
+    desc = _desc_borrar_nota({"nombre_o_ruta": "Proyecto Z"})
+    check("desc: menciona las 3 notas que quedarán con enlaces rotos",
+          all(n in desc for n in ("Nota A", "Nota B", "Nota C"))
+          and "no se puede reparar" in desc, f"desc: {desc}")
+
+    r = ejecutar_herramienta("obsidian_borrar_nota",
+                             {"nombre_o_ruta": "Proyecto Z"})
+    check("sin confirmar → bloqueado_por_seguridad",
+          r.get("bloqueado_por_seguridad") is True, f"resultado: {r}")
+    check("la nota sigue existiendo tras el bloqueo",
+          (vault / "Proyecto Z.md").is_file())
+
+    r = obsidian_borrar_nota("Proyecto Z", confirmado=True)
+    check("borrada: ok + 3 notas con enlaces rotos reportadas",
+          r.get("ok") is True and r.get("total_enlaces_rotos") == 3,
+          f"resultado: {r}")
+    check("el archivo ya no existe", not (vault / "Proyecto Z.md").exists())
+
+    desc = _desc_borrar_nota({"nombre_o_ruta": "Avisada"})
+    check("desc de nota sin backlinks: 'Ninguna otra nota la enlaza'",
+          "Ninguna otra nota la enlaza" in desc, f"desc: {desc}")
+    r = obsidian_borrar_nota("Avisada", confirmado=True)
+    check("borrar sin backlinks: ok con 0 rotas",
+          r.get("ok") is True and r.get("total_enlaces_rotos") == 0,
+          f"resultado: {r}")
+
+    r = obsidian_borrar_nota("No Existe", confirmado=True)
+    check("nota inexistente → error claro", "error" in r, f"resultado: {r}")
+
+
+def test_registro_completo():
+    seccion("Registro: las 5 destructivas de Fase G con schema y descripción")
+
+    from herramientas import TOOL_REGISTRY, TOOLS
+
+    destructivas_g = {"obsidian_editar_nota", "obsidian_actualizar_frontmatter",
+                      "obsidian_mover_nota", "obsidian_renombrar_nota",
+                      "obsidian_borrar_nota"}
+    check("las 5 en TOOL_REGISTRY con destructiva=True",
+          all(TOOL_REGISTRY.get(n, {}).get("destructiva") is True
+              for n in destructivas_g))
+    check("las 5 con schema en TOOLS",
+          destructivas_g <= {t["function"]["name"] for t in TOOLS})
+    check("las 4 de D.1 + listar_enlaces siguen destructiva=False",
+          all(TOOL_REGISTRY[n]["destructiva"] is False
+              for n in ("obsidian_listar_notas", "obsidian_leer_nota",
+                        "obsidian_buscar", "obsidian_crear_nota",
+                        "obsidian_listar_enlaces")))
+    for n in sorted(destructivas_g):
+        desc = TOOL_REGISTRY[n]["descripcion_humana"]({})
+        check(f"{n}: descripcion_humana no crashea con args vacíos",
+              isinstance(desc, str) and len(desc) > 0, f"desc: {desc!r}")
+
+
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 def main():
@@ -466,6 +696,11 @@ def main():
             test_editar_nota(vault)
             test_frontmatter(vault)
             test_registro_destructivas(vault)
+            test_validar_carpeta_destino(vault)
+            test_mover_nota(vault)
+            test_renombrar_nota(vault)
+            test_borrar_nota(vault)
+            test_registro_completo()
         finally:
             ho.VAULT_PATH = vault_real
 

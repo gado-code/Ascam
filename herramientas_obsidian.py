@@ -27,16 +27,25 @@ Fase G (nivel 3-4) añade consciencia de wikilinks: helpers que detectan
 Los helpers también alimentan la verificación de integridad de enlaces
 de las operaciones destructivas (mover/renombrar/borrar).
 
-Fase G suma además las primeras herramientas DESTRUCTIVAS de Obsidian
-(pasan por el gate de confirmación de C.3, decorador incluido):
+Fase G suma además las herramientas DESTRUCTIVAS de Obsidian (pasan por el
+gate de confirmación de C.3, decorador incluido):
   - obsidian_editar_nota          : reemplaza el contenido de una nota existente
   - obsidian_actualizar_frontmatter: modifica los metadatos YAML preservando
                                      los campos no mencionados (crea el bloque
                                      si la nota no tiene frontmatter)
+  - obsidian_mover_nota           : mueve una nota a otra carpeta DEL VAULT
+  - obsidian_renombrar_nota       : renombra una nota (nunca sobrescribe)
+  - obsidian_borrar_nota          : borra el archivo de una nota
+
+Las tres últimas verifican la integridad de wikilinks ANTES del diálogo de
+confirmación: la descripción dice qué notas quedarían con [[enlaces]] rotos,
+y (en mover/renombrar) si se actualizarán automáticamente tras confirmar —
+el usuario decide con la información completa, nunca a ciegas.
 """
 
 import functools
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -696,12 +705,386 @@ def obsidian_actualizar_frontmatter(nombre_o_ruta: str, campos: dict) -> dict:
     return resultado
 
 
+# ── Fase G — Mover / renombrar / borrar con integridad de wikilinks ───────────
+
+def _como_bool(valor, defecto: bool = True) -> bool:
+    """Normaliza el actualizar_enlaces que manda el modelo (bool, string o nada)."""
+    if isinstance(valor, bool):
+        return valor
+    if valor is None:
+        return defecto
+    if isinstance(valor, str):
+        texto = valor.strip().lower()
+        if not texto:
+            return defecto
+        return texto not in ("false", "no", "0")
+    return bool(valor)
+
+
+def _validar_carpeta_destino(vault: Path, carpeta):
+    """Valida que la carpeta destino quede DENTRO del vault.
+
+    Devuelve (dir_absoluto, ruta_relativa_str, None) o (None, None, error).
+    '' o '.' significan la raíz del vault. resolve() + is_relative_to cierra
+    todo escape: '..', rutas absolutas, unidades — nada puede apuntar fuera
+    de VAULT_PATH aunque el modelo mande una ruta manipulada. Las carpetas
+    internas de Obsidian (.obsidian, .trash) también se rechazan: una nota
+    movida ahí desaparecería de todas las herramientas.
+    """
+    crudo = str(carpeta or "").strip().replace("\\", "/")
+    # Rutas absolutas, UNC (//servidor/...) o con unidad se rechazan ANTES de
+    # normalizar: strip('/') las convertiría en relativas en silencio y el
+    # usuario que escribió 'C:/x' o '\\\\servidor\\x' claramente apuntaba
+    # fuera del vault — mejor un error explícito que una carpeta inesperada.
+    if crudo.startswith("/") or re.match(r"^[A-Za-z]:", crudo):
+        return None, None, {"error": (
+            f"'{carpeta}' es una ruta absoluta o de red; queda FUERA del "
+            "vault. Usa una carpeta relativa a la raíz del vault."
+        )}
+    texto = crudo.strip("/")
+    if texto == ".":
+        texto = ""
+
+    try:
+        vault_res = vault.resolve()
+        destino = (vault_res / texto).resolve() if texto else vault_res
+        if not destino.is_relative_to(vault_res):
+            return None, None, {"error": (
+                f"La carpeta destino '{carpeta}' queda FUERA del vault de "
+                "Obsidian; la operación se rechaza."
+            )}
+    except OSError as e:
+        return None, None, {"error": f"Carpeta destino inválida: {e}"}
+
+    rel = "" if destino == vault_res else destino.relative_to(vault_res).as_posix()
+    for parte in rel.split("/") if rel else []:
+        if parte.startswith(".") or parte in _CARPETAS_IGNORADAS:
+            return None, None, {"error": (
+                f"'{parte}' es una carpeta interna/oculta de Obsidian; una "
+                "nota movida ahí dejaría de ser visible. Elige otra carpeta."
+            )}
+        if set(parte) & _CARACTERES_INVALIDOS:
+            return None, None, {"error": (
+                f"El nombre de carpeta '{parte}' contiene caracteres no "
+                'permitidos en Windows (\\ / : * ? " < > |).'
+            )}
+        if parte.upper().rstrip(". ") in _NOMBRES_RESERVADOS:
+            return None, None, {"error": (
+                f"'{parte}' es un nombre reservado por Windows y no puede "
+                "usarse como carpeta."
+            )}
+    return destino, rel, None
+
+
+def _reescribir_enlaces(vault: Path, rutas_afectadas, coincide, objetivo_nuevo):
+    """Reescribe EN DISCO los wikilinks que `coincide` acepte.
+
+    rutas_afectadas: rutas relativas (str) de las notas a tocar.
+    objetivo_nuevo: callable(partes_del_enlace) → nuevo objetivo, para que un
+    enlace por nombre reciba el nombre nuevo y uno por ruta la ruta nueva.
+    Ancla, alias y el '!' de embed se preservan tal cual. Devuelve
+    [{ruta, enlaces_reescritos}] (o {ruta, error} si una nota falló — un
+    fallo aislado no aborta el resto de la reparación).
+    """
+    resultado = []
+    for rel in rutas_afectadas:
+        ruta = vault / rel
+        try:
+            contenido = _leer_texto(ruta)
+            contador = 0
+
+            def sub(m):
+                nonlocal contador
+                partes = _parsear_wikilink(m.group(2))
+                if not coincide(partes["objetivo"]):
+                    return m.group(0)
+                interior = objetivo_nuevo(partes)
+                if partes["ancla"] is not None:
+                    interior += "#" + partes["ancla"]
+                if partes["alias"] is not None:
+                    interior += "|" + partes["alias"]
+                contador += 1
+                return m.group(1) + "[[" + interior + "]]"
+
+            nuevo = _WIKILINK_RE.sub(sub, contenido)
+            if contador:
+                _escribir_sin_crear(ruta, nuevo)
+                resultado.append({"ruta": rel, "enlaces_reescritos": contador})
+        except OSError as e:
+            resultado.append({"ruta": rel, "error": str(e)})
+    return resultado
+
+
+@_requiere_confirmacion
+def obsidian_mover_nota(nombre_o_ruta: str, carpeta_destino: str,
+                        actualizar_enlaces: bool = True) -> dict:
+    """Mueve una nota a otra carpeta del vault, reparando enlaces por ruta.
+
+    Solo los wikilinks CON RUTA ([[Carpeta/Nota]]) se rompen al mover; los de
+    solo-nombre siguen resolviendo (Obsidian los busca en todo el vault), así
+    que no se tocan. Si la carpeta destino no existe, se crea (el diálogo lo
+    avisó). Nunca sobrescribe: os.rename falla si el destino existe.
+    """
+    vault = _vault()
+    if vault is None:
+        return _error_vault()
+
+    ruta, relativa, error = _resolver_nota(vault, nombre_o_ruta)
+    if error:
+        return error
+    destino_dir, rel_dir, error = _validar_carpeta_destino(vault, carpeta_destino)
+    if error:
+        return error
+    if destino_dir == ruta.parent.resolve():
+        return {"error": (f"La nota '{relativa.as_posix()}' ya está en esa "
+                          "carpeta; no hay nada que mover.")}
+
+    rel_vieja = relativa.as_posix()
+    rel_nueva = f"{rel_dir}/{ruta.name}" if rel_dir else ruta.name
+    stem = ruta.stem
+
+    # El escaneo va ANTES de mover (las rutas viejas aún existen); el diálogo
+    # ya mostró su propio escaneo, pero la función no confía en ese snapshot.
+    afectadas = _notas_que_enlazan(vault, stem, rel_vieja, solo_ruta=True)
+
+    carpeta_creada = False
+    try:
+        if not destino_dir.exists():
+            destino_dir.mkdir(parents=True)
+            carpeta_creada = True
+        # os.rename en Windows falla si el destino existe: anti-sobrescritura
+        # atómica, sin ventana entre un exists() y el rename.
+        os.rename(ruta, destino_dir / ruta.name)
+    except FileExistsError:
+        return {"error": (f"Ya existe una nota en '{rel_nueva}'. No se movió "
+                          "nada; renombra o borra la del destino primero.")}
+    except OSError as e:
+        return {"error": f"No se pudo mover '{rel_vieja}' a '{rel_nueva}': {e}"}
+
+    resultado = {
+        "ok": True,
+        "nombre": stem,
+        "ruta_anterior": rel_vieja,
+        "ruta_nueva": rel_nueva,
+        "carpeta_creada": carpeta_creada,
+        "notas_con_enlaces_por_ruta": [a["ruta"] for a in afectadas],
+    }
+    if _como_bool(actualizar_enlaces) and afectadas:
+        objetivo = rel_nueva[:-3] if rel_nueva.lower().endswith(".md") else rel_nueva
+        resultado["enlaces_actualizados"] = _reescribir_enlaces(
+            vault,
+            [a["ruta"] for a in afectadas],
+            coincide=lambda obj: _enlace_apunta_a(obj, stem, rel_vieja, solo_ruta=True),
+            objetivo_nuevo=lambda _partes: objetivo,
+        )
+    elif afectadas:
+        resultado["aviso"] = (f"{len(afectadas)} nota(s) quedaron con enlaces "
+                              "por ruta rotos (actualizar_enlaces=false).")
+    return resultado
+
+
+@_requiere_confirmacion
+def obsidian_renombrar_nota(nombre_actual: str, nombre_nuevo: str,
+                            actualizar_enlaces: bool = True) -> dict:
+    """Renombra una nota, reparando los wikilinks que la apuntaban.
+
+    Nunca sobrescribe (mismo criterio que obsidian_crear_nota): si ya existe
+    una nota con el nombre nuevo, error. Los enlaces por nombre reciben el
+    nombre nuevo y los enlaces por ruta la ruta nueva; los self-links de la
+    propia nota también se reescriben (tras renombrar apuntarían a un nombre
+    que ya no existe).
+    """
+    vault = _vault()
+    if vault is None:
+        return _error_vault()
+
+    ruta, relativa, error = _resolver_nota(vault, nombre_actual)
+    if error:
+        return error
+
+    nombre, error_titulo = _sanitizar_titulo(str(nombre_nuevo or ""))
+    if error_titulo:
+        return {"error": error_titulo}
+    if nombre == ruta.stem:
+        return {"error": (f"La nota ya se llama '{nombre}'; no hay nada que "
+                          "renombrar.")}
+
+    rel_vieja = relativa.as_posix()
+    stem_viejo = ruta.stem
+    rel_dir = relativa.parent.as_posix() if relativa.parent != Path(".") else ""
+    rel_nueva = f"{rel_dir}/{nombre}.md" if rel_dir else f"{nombre}.md"
+
+    afectadas = _notas_que_enlazan(vault, stem_viejo, rel_vieja, solo_ruta=False)
+
+    try:
+        os.rename(ruta, ruta.with_name(f"{nombre}.md"))
+    except FileExistsError:
+        return {"error": (f"Ya existe una nota llamada '{nombre}.md'. No se "
+                          "renombró nada.")}
+    except OSError as e:
+        return {"error": f"No se pudo renombrar '{rel_vieja}': {e}"}
+
+    resultado = {
+        "ok": True,
+        "nombre_anterior": stem_viejo,
+        "nombre_nuevo": nombre,
+        "ruta_nueva": rel_nueva,
+        "notas_con_enlaces": [a["ruta"] for a in afectadas],
+    }
+    if str(nombre_nuevo).strip() != nombre:
+        resultado["aviso_nombre"] = (
+            "El nombre contenía caracteres no válidos para Windows; "
+            f"la nota quedó como '{nombre}.md'."
+        )
+    if _como_bool(actualizar_enlaces):
+        objetivo_ruta = rel_nueva[:-3]
+        # La propia nota renombrada también se repara: sus self-links
+        # ([[NombreViejo#Sección]]) apuntarían a un nombre inexistente.
+        rutas = [a["ruta"] for a in afectadas] + [rel_nueva]
+        actualizadas = _reescribir_enlaces(
+            vault, rutas,
+            coincide=lambda obj: _enlace_apunta_a(obj, stem_viejo, rel_vieja),
+            objetivo_nuevo=lambda partes: (objetivo_ruta if "/" in partes["objetivo"]
+                                           else nombre),
+        )
+        if actualizadas:
+            resultado["enlaces_actualizados"] = actualizadas
+    elif afectadas:
+        resultado["aviso"] = (f"{len(afectadas)} nota(s) quedaron con enlaces "
+                              f"[[{stem_viejo}]] rotos (actualizar_enlaces=false).")
+    return resultado
+
+
+@_requiere_confirmacion
+def obsidian_borrar_nota(nombre_o_ruta: str) -> dict:
+    """Borra el archivo de una nota. Los backlinks NO se pueden reparar
+    (apuntarían a algo que ya no existe): solo se informan, y el diálogo de
+    confirmación ya los mostró antes de llegar aquí."""
+    vault = _vault()
+    if vault is None:
+        return _error_vault()
+
+    ruta, relativa, error = _resolver_nota(vault, nombre_o_ruta)
+    if error:
+        return error
+
+    rel = relativa.as_posix()
+    afectadas = _notas_que_enlazan(vault, ruta.stem, rel, solo_ruta=False)
+
+    try:
+        ruta.unlink()
+    except FileNotFoundError:
+        return {"error": f"La nota '{rel}' ya no existe; nada que borrar."}
+    except OSError as e:
+        return {"error": f"No se pudo borrar '{rel}': {e}"}
+
+    return {
+        "ok": True,
+        "nombre": ruta.stem,
+        "ruta": rel,
+        "notas_con_enlaces_rotos": [
+            {"ruta": a["ruta"], "enlaces": a["enlaces"]} for a in afectadas
+        ],
+        "total_enlaces_rotos": len(afectadas),
+    }
+
+
 # ── Fase G — Descripciones humanas para el diálogo de confirmación (C.3) ──────
 #
 # A diferencia de las lambdas de herramientas.py, estas descripciones LEEN el
 # vault en el momento del diálogo (solo lectura, milisegundos) para que el
 # usuario decida con la información real. Son defensivas: si algo falla, se
 # degrada a una descripción genérica — el diálogo debe abrirse sí o sí.
+
+def _formatear_afectadas(afectadas, maximo: int = 6) -> str:
+    nombres = [a["nombre"] for a in afectadas]
+    listado = ", ".join(nombres[:maximo])
+    if len(nombres) > maximo:
+        listado += f" y {len(nombres) - maximo} más"
+    return listado
+
+
+def _desc_mover_nota(args: dict) -> str:
+    nombre = str(args.get("nombre_o_ruta", "?"))
+    carpeta = str(args.get("carpeta_destino", "?")).strip()
+    actualizar = _como_bool(args.get("actualizar_enlaces"))
+    desc = (f"Mover la nota '{nombre}' de Obsidian a la carpeta "
+            f"'{carpeta or 'raíz del vault'}'.")
+    try:
+        vault = _vault()
+        if vault is not None:
+            ruta, relativa, error = _resolver_nota(vault, nombre)
+            if error is None:
+                destino_dir, _rel, err = _validar_carpeta_destino(vault, carpeta)
+                if err is None and not destino_dir.exists():
+                    desc += " La carpeta no existe: se creará."
+                afectadas = _notas_que_enlazan(
+                    vault, ruta.stem, relativa.as_posix(), solo_ruta=True)
+                if afectadas:
+                    n = len(afectadas)
+                    desc += (f"\n{n} nota{'s' if n != 1 else ''} enlaza"
+                             f"{'n' if n != 1 else ''} a esta nota POR RUTA "
+                             f"({_formatear_afectadas(afectadas)}): ")
+                    desc += ("los enlaces se actualizarán automáticamente."
+                             if actualizar else
+                             "esos enlaces QUEDARÁN ROTOS (pediste no actualizarlos).")
+                else:
+                    desc += (" Ningún enlace se rompe: los [[enlaces]] por "
+                             "nombre siguen funcionando tras mover.")
+    except Exception:
+        pass
+    return desc
+
+
+def _desc_renombrar_nota(args: dict) -> str:
+    actual = str(args.get("nombre_actual", "?"))
+    nuevo = str(args.get("nombre_nuevo", "?"))
+    actualizar = _como_bool(args.get("actualizar_enlaces"))
+    desc = f"Renombrar la nota '{actual}' de Obsidian a '{nuevo}'."
+    try:
+        vault = _vault()
+        if vault is not None:
+            ruta, relativa, error = _resolver_nota(vault, actual)
+            if error is None:
+                afectadas = _notas_que_enlazan(
+                    vault, ruta.stem, relativa.as_posix())
+                if afectadas:
+                    n = len(afectadas)
+                    desc += (f"\n{n} nota{'s' if n != 1 else ''} "
+                             f"{'tienen' if n != 1 else 'tiene'} enlaces "
+                             f"[[{ruta.stem}]] ({_formatear_afectadas(afectadas)}): ")
+                    desc += ("se actualizarán automáticamente al nombre nuevo."
+                             if actualizar else
+                             "QUEDARÁN ROTOS (pediste no actualizarlos).")
+                else:
+                    desc += " Ninguna otra nota la enlaza."
+    except Exception:
+        pass
+    return desc
+
+
+def _desc_borrar_nota(args: dict) -> str:
+    nombre = str(args.get("nombre_o_ruta", "?"))
+    desc = f"Borrar PERMANENTEMENTE la nota '{nombre}' de Obsidian."
+    try:
+        vault = _vault()
+        if vault is not None:
+            ruta, relativa, error = _resolver_nota(vault, nombre)
+            if error is None:
+                afectadas = _notas_que_enlazan(
+                    vault, ruta.stem, relativa.as_posix())
+                if afectadas:
+                    n = len(afectadas)
+                    desc += (f"\n{n} nota{'s' if n != 1 else ''} quedará"
+                             f"{'n' if n != 1 else ''} con enlaces rotos hacia "
+                             f"ella: {_formatear_afectadas(afectadas)}. "
+                             "Un enlace hacia una nota borrada no se puede reparar.")
+                else:
+                    desc += " Ninguna otra nota la enlaza."
+    except Exception:
+        pass
+    return desc
+
 
 def _desc_editar_nota(args: dict) -> str:
     nombre = str(args.get("nombre_o_ruta", "?"))
@@ -793,6 +1176,21 @@ OBSIDIAN_TOOL_REGISTRY: dict = {
         "fn": obsidian_actualizar_frontmatter,
         "destructiva": True,
         "descripcion_humana": _desc_actualizar_frontmatter,
+    },
+    "obsidian_mover_nota": {
+        "fn": obsidian_mover_nota,
+        "destructiva": True,
+        "descripcion_humana": _desc_mover_nota,
+    },
+    "obsidian_renombrar_nota": {
+        "fn": obsidian_renombrar_nota,
+        "destructiva": True,
+        "descripcion_humana": _desc_renombrar_nota,
+    },
+    "obsidian_borrar_nota": {
+        "fn": obsidian_borrar_nota,
+        "destructiva": True,
+        "descripcion_humana": _desc_borrar_nota,
     },
 }
 
@@ -991,6 +1389,122 @@ OBSIDIAN_TOOLS: list = [
                     },
                 },
                 "required": ["nombre_o_ruta", "campos"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_mover_nota",
+            "description": (
+                "Mueve una nota de Obsidian a otra carpeta DENTRO del vault. "
+                "El usuario debe confirmar antes de que se ejecute; el diálogo "
+                "le mostrará qué notas enlazan a esta por ruta y si esos "
+                "enlaces se actualizarán. Nunca sobrescribe una nota del "
+                "destino. Úsala cuando el usuario pida mover, archivar o "
+                "reorganizar una nota entre carpetas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nombre_o_ruta": {
+                        "type": "string",
+                        "description": (
+                            "Nombre de la nota (con o sin .md) o su ruta "
+                            "relativa dentro del vault."
+                        ),
+                    },
+                    "carpeta_destino": {
+                        "type": "string",
+                        "description": (
+                            "Carpeta destino relativa a la raíz del vault, "
+                            "p.ej. 'Semestre 2' o 'Archivo/2026'. Cadena "
+                            "vacía = raíz del vault. Si no existe, se crea."
+                        ),
+                    },
+                    "actualizar_enlaces": {
+                        "type": "boolean",
+                        "description": (
+                            "Si es true (valor por defecto), los [[enlaces]] "
+                            "por ruta de otras notas se reescriben para "
+                            "apuntar a la nueva ubicación. Pon false SOLO si "
+                            "el usuario pidió explícitamente no tocar las "
+                            "demás notas."
+                        ),
+                    },
+                },
+                "required": ["nombre_o_ruta", "carpeta_destino"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_renombrar_nota",
+            "description": (
+                "Cambia el nombre de una nota de Obsidian. El usuario debe "
+                "confirmar antes de que se ejecute; el diálogo le mostrará "
+                "qué notas tienen [[enlaces]] hacia ella y si se actualizarán "
+                "automáticamente. Falla si ya existe una nota con el nombre "
+                "nuevo (nunca sobrescribe). Úsala cuando el usuario pida "
+                "renombrar o cambiar el título de una nota."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nombre_actual": {
+                        "type": "string",
+                        "description": (
+                            "Nombre actual de la nota (con o sin .md) o su "
+                            "ruta relativa dentro del vault."
+                        ),
+                    },
+                    "nombre_nuevo": {
+                        "type": "string",
+                        "description": (
+                            "Nombre nuevo de la nota, sin extensión ni "
+                            "carpeta (para cambiar de carpeta usa "
+                            "obsidian_mover_nota)."
+                        ),
+                    },
+                    "actualizar_enlaces": {
+                        "type": "boolean",
+                        "description": (
+                            "Si es true (valor por defecto), los [[enlaces]] "
+                            "de otras notas se reescriben al nombre nuevo. "
+                            "Pon false SOLO si el usuario pidió explícitamente "
+                            "no tocar las demás notas."
+                        ),
+                    },
+                },
+                "required": ["nombre_actual", "nombre_nuevo"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_borrar_nota",
+            "description": (
+                "Borra PERMANENTEMENTE el archivo de una nota de Obsidian. "
+                "El usuario debe confirmar antes de que se ejecute; el "
+                "diálogo le mostrará cuántas notas quedarán con [[enlaces]] "
+                "rotos hacia ella (un enlace a una nota borrada no se puede "
+                "reparar). Úsala SOLO cuando el usuario pida borrar o "
+                "eliminar una nota de forma inequívoca."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nombre_o_ruta": {
+                        "type": "string",
+                        "description": (
+                            "Nombre de la nota (con o sin .md) o su ruta "
+                            "relativa dentro del vault."
+                        ),
+                    }
+                },
+                "required": ["nombre_o_ruta"],
             },
         },
     },
