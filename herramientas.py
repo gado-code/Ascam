@@ -479,3 +479,10 @@ from clipboard_history import CLIPBOARD_TOOL_REGISTRY, CLIPBOARD_TOOLS
 
 TOOL_REGISTRY.update(CLIPBOARD_TOOL_REGISTRY)
 TOOLS.extend(CLIPBOARD_TOOLS)
+
+# ── Fase H.2 — Lectura de archivos con allowlist ──────────────────────────────
+
+from herramientas_archivos import ARCHIVOS_TOOL_REGISTRY, ARCHIVOS_TOOLS
+
+TOOL_REGISTRY.update(ARCHIVOS_TOOL_REGISTRY)
+TOOLS.extend(ARCHIVOS_TOOLS)
