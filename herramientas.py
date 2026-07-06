@@ -1,0 +1,469 @@
+"""herramientas.py — Registro de tools para ASCAM-B (Fase C).
+
+Tres herramientas SEGURAS (Fase C.1):
+  - monitor_sistema : CPU, RAM, discos y batería
+  - notas_listar   : notas pendientes (o todas)
+  - resumen_dia    : dashboard compacto (fecha + sistema + tareas)
+
+Cada herramienta tiene:
+  · Una función Python que RETORNA un dict (nunca imprime).
+  · Una definición JSON-schema en TOOLS para pasarla a ollama.chat(tools=...).
+  · Una entrada en TOOL_REGISTRY para ejecutarla por nombre.
+
+Estrategia de importación:
+  centro-comando vive como carpeta hermana de ASCAM-B en el mismo directorio.
+  Añadimos su raíz a sys.path aquí, una sola vez, para poder hacer imports
+  directos de sus módulos sin subprocess ni instalación de paquetes.
+"""
+
+import functools
+import inspect
+import sys
+from pathlib import Path
+
+# ── Localizar centro-comando ───────────────────────────────────────────────────
+# __file__  →  .../Desktop/Ascam/herramientas.py
+# parent    →  .../Desktop/Ascam
+# parent    →  .../Desktop
+# / "centro-comando"  →  .../Desktop/centro-comando
+_CENTRO = Path(__file__).resolve().parent.parent / "centro-comando"
+
+if not _CENTRO.exists():
+    raise RuntimeError(
+        f"No se encontró centro-comando en:\n  {_CENTRO}\n"
+        "Asegúrate de que el proyecto esté clonado como carpeta hermana de ASCAM-B."
+    )
+
+if str(_CENTRO) not in sys.path:
+    sys.path.insert(0, str(_CENTRO))
+
+# ── Funciones wrapper ──────────────────────────────────────────────────────────
+# Importes perezosos (dentro de cada función) igual que en cli.py:
+# solo cargamos psutil, json, etc. cuando realmente se necesitan.
+
+def monitor_sistema() -> dict:
+    """Estado actual del hardware: CPU, RAM, discos y batería."""
+    from modulos import monitor
+
+    datos = monitor.obtener_datos()
+    ram = datos["ram"]
+
+    resultado = {
+        "cpu_porcentaje": datos["cpu_porcentaje"],
+        "nucleos": datos["nucleos"],
+        "ram_porcentaje": round(ram.percent, 1),
+        "ram_usada_gb": round(ram.used / (1024 ** 3), 1),
+        "ram_total_gb": round(ram.total / (1024 ** 3), 1),
+        "discos": [
+            {
+                "dispositivo": dev,
+                "porcentaje": round(uso.percent, 1),
+                "libre_gb": round(uso.free / (1024 ** 3), 1),
+            }
+            for dev, uso in datos["discos"]
+        ],
+        "bateria": None,
+    }
+
+    if datos["bateria"]:
+        b = datos["bateria"]
+        resultado["bateria"] = {
+            "porcentaje": round(b.percent, 1),
+            "enchufada": b.power_plugged,
+        }
+
+    return resultado
+
+
+def notas_listar(mostrar_todas: bool = False) -> dict:
+    """Lista de notas guardadas. Por defecto solo las pendientes."""
+    from modulos import notas
+
+    lista = notas.todas() if mostrar_todas else notas.pendientes()
+    return {
+        "total": len(lista),
+        "mostrar_todas": mostrar_todas,
+        "notas": lista,
+    }
+
+
+def resumen_dia() -> dict:
+    """Dashboard compacto: fecha/hora, CPU, RAM y tareas pendientes."""
+    from datetime import datetime
+    from modulos import monitor, notas
+
+    datos_sistema = monitor.obtener_datos()
+    pendientes = notas.pendientes()
+    ahora = datetime.now()
+
+    _DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+    return {
+        "fecha": ahora.strftime("%Y-%m-%d"),
+        "hora": ahora.strftime("%H:%M"),
+        "dia_semana": _DIAS[ahora.weekday()],
+        "cpu_porcentaje": datos_sistema["cpu_porcentaje"],
+        "ram_porcentaje": round(datos_sistema["ram"].percent, 1),
+        "notas_pendientes": len(pendientes),
+        "notas": pendientes,
+    }
+
+
+# ── Red de seguridad (C.3.1) — segunda capa, independiente del parser ─────────
+#
+# Por qué existe: el flujo de confirmación en asistente.py (_pedir_confirmacion)
+# es una decisión que toma el LLAMADOR antes de invocar ejecutar_herramienta().
+# Es "seguridad por convención": cualquier código nuevo que llame a una función
+# destructiva directamente (un script de test, una futura feature, un bug en
+# asistente.py) se saltaría el diálogo sin que nada lo impida. Este decorador
+# mueve la garantía a la función misma: sin confirmado=True explícito, no
+# ejecuta nada, sin importar quién la llame ni cómo.
+#
+# confirmado nunca debe salir de args (el dict que genera el modelo). Por eso
+# es keyword-only y functools.wraps preserva la firma ORIGINAL de la función
+# de cara a inspect.signature (ver ejecutar_herramienta): si el modelo
+# alucina {"confirmado": true} dentro de sus argumentos, el filtrado por
+# inspect.signature lo descarta porque "confirmado" no es parte de la firma
+# real (p.ej. de notas_borrar(id_nota)) — solo del wrapper.
+
+def requiere_confirmacion(fn):
+    """Bloquea la ejecución de `fn` salvo que se reciba confirmado=True real."""
+    @functools.wraps(fn)
+    def wrapper(*args, confirmado: bool = False, **kwargs):
+        if not confirmado:
+            raise PermissionError(
+                f"'{fn.__name__}' es una acción destructiva y requiere "
+                "confirmación explícita (confirmado=True). No se ejecutó nada."
+            )
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+# ── Herramientas destructivas (C.3) ───────────────────────────────────────────
+
+@requiere_confirmacion
+def notas_completar(id_nota: int) -> dict:
+    """Marca una nota como completada."""
+    from modulos import notas
+    try:
+        notas.completar(id_nota)
+        return {"ok": True, "id_nota": id_nota}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@requiere_confirmacion
+def notas_borrar(id_nota: int) -> dict:
+    """Borra permanentemente una nota."""
+    from modulos import notas
+    try:
+        notas.borrar(id_nota)
+        return {"ok": True, "id_nota": id_nota}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@requiere_confirmacion
+def organizar_carpeta(carpeta: str) -> dict:
+    """Organiza los archivos de una carpeta moviéndolos a subcarpetas por tipo."""
+    import organizador
+    ruta = Path(carpeta).resolve()
+    try:
+        organizador.organizar(ruta)
+        return {"ok": True, "carpeta": str(ruta)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@requiere_confirmacion
+def programar_crear(carpeta: str, hora: str, frecuencia: str) -> dict:
+    """Crea la tarea programada del organizador en el Programador de tareas de Windows."""
+    from modulos import automatizacion
+    try:
+        automatizacion.crear(carpeta, hora, frecuencia)
+        return {"ok": True, "carpeta": carpeta, "hora": hora, "frecuencia": frecuencia}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@requiere_confirmacion
+def programar_eliminar() -> dict:
+    """Elimina la tarea programada del organizador."""
+    from modulos import automatizacion
+    try:
+        automatizacion.eliminar()
+        return {"ok": True}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# ── Registro (nombre → {fn, destructiva, descripcion_humana}) ─────────────────
+#
+# destructiva=True → asistente.py pide confirmación antes de ejecutar.
+# descripcion_humana es un callable(args: dict) → str para el diálogo.
+
+TOOL_REGISTRY: dict = {
+    "monitor_sistema": {
+        "fn": monitor_sistema,
+        "destructiva": False,
+        "descripcion_humana": lambda _: "",
+    },
+    "notas_listar": {
+        "fn": notas_listar,
+        "destructiva": False,
+        "descripcion_humana": lambda _: "",
+    },
+    "resumen_dia": {
+        "fn": resumen_dia,
+        "destructiva": False,
+        "descripcion_humana": lambda _: "",
+    },
+    "notas_completar": {
+        "fn": notas_completar,
+        "destructiva": True,
+        "descripcion_humana": lambda a: f"Marcar nota #{a.get('id_nota', '?')} como completada",
+    },
+    "notas_borrar": {
+        "fn": notas_borrar,
+        "destructiva": True,
+        "descripcion_humana": lambda a: f"Borrar permanentemente la nota #{a.get('id_nota', '?')}",
+    },
+    "organizar": {
+        "fn": organizar_carpeta,
+        "destructiva": True,
+        "descripcion_humana": lambda a: f"Organizar archivos en: {a.get('carpeta', '?')}",
+    },
+    "programar_crear": {
+        "fn": programar_crear,
+        "destructiva": True,
+        "descripcion_humana": lambda a: (
+            f"Programar organización de '{a.get('carpeta', '?')}' "
+            f"— {a.get('frecuencia', '?')} a las {a.get('hora', '?')}"
+        ),
+    },
+    "programar_eliminar": {
+        "fn": programar_eliminar,
+        "destructiva": True,
+        "descripcion_humana": lambda _: "Eliminar la tarea programada del organizador",
+    },
+}
+
+# ── Ejecutor seguro ────────────────────────────────────────────────────────────
+
+def ejecutar_herramienta(nombre: str, args: dict, *, confirmado: bool = False) -> dict:
+    """Llama la herramienta `nombre` filtrando args que no acepta.
+
+    El modelo a veces alucina argumentos de otras herramientas (p.ej. manda
+    `mostrar_todas` a `monitor_sistema`). Filtrar con inspect evita el
+    TypeError y hace que el loop de C.2 también sea robusto.
+
+    `confirmado` es keyword-only y NUNCA debe derivarse de `args` (el dict
+    que controla el modelo) — solo el llamador (asistente.py, después de que
+    _pedir_confirmacion() devuelva True desde el diálogo real) puede pasarlo
+    en True. Para herramientas destructivas, requiere_confirmacion() en
+    herramientas.py es quien aplica la garantía real; aquí solo se reenvía.
+    """
+    if nombre not in TOOL_REGISTRY:
+        return {"error": f"Herramienta desconocida: '{nombre}'"}
+
+    entrada = TOOL_REGISTRY[nombre]
+    fn = entrada["fn"]
+    params_validos = inspect.signature(fn).parameters
+    args_filtrados = {k: v for k, v in args.items() if k in params_validos}
+
+    try:
+        if entrada.get("destructiva", False):
+            return fn(**args_filtrados, confirmado=confirmado)
+        return fn(**args_filtrados)
+    except PermissionError as e:
+        return {"error": str(e), "bloqueado_por_seguridad": True}
+    except Exception as e:
+        # Una herramienta que falla (import roto, psutil, disco, etc.) no debe
+        # tumbar el turno completo: se devuelve como resultado y el modelo
+        # se lo explica al usuario en la síntesis.
+        return {"error": f"La herramienta '{nombre}' falló: {e}"}
+
+# ── Definiciones JSON-schema para ollama.chat(tools=[...]) ────────────────────
+
+TOOLS: list = [
+    {
+        "type": "function",
+        "function": {
+            "name": "monitor_sistema",
+            "description": (
+                "Consulta el estado actual del hardware: porcentaje de uso de CPU, "
+                "memoria RAM, espacio libre en discos y nivel de batería. "
+                "Úsala cuando el usuario pregunte por el rendimiento, los recursos "
+                "del equipo o cuánta memoria/CPU está consumiendo."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notas_listar",
+            "description": (
+                "Devuelve la lista de notas y tareas guardadas del usuario. "
+                "Por defecto muestra solo las pendientes; pasa mostrar_todas=true "
+                "para incluir también las ya completadas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mostrar_todas": {
+                        "type": "boolean",
+                        "description": (
+                            "Si es true, incluye también las notas completadas. "
+                            "Por defecto false (solo pendientes)."
+                        ),
+                    }
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "resumen_dia",
+            "description": (
+                "Dashboard del día: fecha, hora actual, uso de CPU y RAM, "
+                "y lista de tareas pendientes, todo en un solo resultado. "
+                "Úsala cuando el usuario pida un resumen, quiera saber cómo va el día "
+                "o pida un pantallazo general de su situación."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notas_completar",
+            "description": (
+                "Marca una nota o tarea como completada dado su ID numérico. "
+                "Úsala cuando el usuario quiera marcar una tarea como hecha o finalizada. "
+                "Primero usa notas_listar para obtener el ID correcto si no lo sabes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id_nota": {
+                        "type": "integer",
+                        "description": "ID numérico de la nota a completar.",
+                    }
+                },
+                "required": ["id_nota"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notas_borrar",
+            "description": (
+                "Borra permanentemente una nota dado su ID numérico. "
+                "Esta acción es irreversible: la nota desaparece para siempre. "
+                "Úsala solo cuando el usuario pida explícitamente borrar o eliminar una nota. "
+                "Primero usa notas_listar para obtener el ID correcto si no lo sabes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id_nota": {
+                        "type": "integer",
+                        "description": "ID numérico de la nota a borrar permanentemente.",
+                    }
+                },
+                "required": ["id_nota"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "organizar",
+            "description": (
+                "Mueve los archivos de una carpeta a subcarpetas organizadas por tipo "
+                "(Imágenes, Documentos, Vídeos, etc.). "
+                "Úsala cuando el usuario pida organizar, ordenar o clasificar archivos de una carpeta. "
+                "Pide la ruta de la carpeta al usuario si no la ha indicado."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "carpeta": {
+                        "type": "string",
+                        "description": "Ruta absoluta o relativa de la carpeta a organizar.",
+                    }
+                },
+                "required": ["carpeta"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "programar_crear",
+            "description": (
+                "Crea una tarea programada en Windows que organiza automáticamente "
+                "una carpeta a la hora y frecuencia indicadas. "
+                "Úsala cuando el usuario quiera que la organización se ejecute sola de forma periódica."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "carpeta": {
+                        "type": "string",
+                        "description": "Ruta de la carpeta que se organizará automáticamente.",
+                    },
+                    "hora": {
+                        "type": "string",
+                        "description": "Hora de ejecución en formato HH:MM de 24 horas (ej. 09:30).",
+                    },
+                    "frecuencia": {
+                        "type": "string",
+                        "enum": ["diaria", "semanal", "cada-hora"],
+                        "description": "Frecuencia de ejecución: 'diaria', 'semanal' o 'cada-hora'.",
+                    },
+                },
+                "required": ["carpeta", "hora", "frecuencia"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "programar_eliminar",
+            "description": (
+                "Elimina la tarea programada del organizador del Programador de tareas de Windows. "
+                "Úsala cuando el usuario quiera desactivar o cancelar la organización automática."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+]
+
+# ── Fase D — Integraciones con herramientas locales ───────────────────────────
+#
+# Cada integración vive en su propio módulo (centro-comando aquí arriba,
+# Obsidian en herramientas_obsidian.py) y aporta su registro y sus schemas,
+# que se fusionan en TOOL_REGISTRY/TOOLS. asistente.py y ejecutar_herramienta()
+# no distinguen de dónde viene cada herramienta.
+
+from herramientas_obsidian import OBSIDIAN_TOOL_REGISTRY, OBSIDIAN_TOOLS
+
+TOOL_REGISTRY.update(OBSIDIAN_TOOL_REGISTRY)
+TOOLS.extend(OBSIDIAN_TOOLS)

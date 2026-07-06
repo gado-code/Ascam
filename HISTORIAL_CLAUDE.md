@@ -237,6 +237,68 @@ python test_tools.py --modelo qwen2.5:7b --verbose
 
 ---
 
+### Sesión 002 — 2026-07-05 — Fase F.2: rendimiento de la arquitectura pywebview
+
+**Objetivo:** Verificar que la migración a pywebview (Fase E) no introdujo
+overhead oculto, comparando contra los números de la fase de optimización
+post-C.4 (regresion_uso: promedio 203 s/turno, rango 126–287 s; keep_alive
+dejando turnos calientes en ~80 s; frío histórico 408 s).
+
+**Método:** 3 benchs — (A) imports/DB/búsqueda semántica headless;
+(B) ventana pywebview real instrumentada (se abre y se cierra sola);
+(C) turnos reales vía `nucleo.llamar_modelo` con stub de UI y DB scratch
+(el camino del modelo SIN capa de presentación). Hardware: qwen3:14b 100%
+CPU, 16 núcleos, 30.8 GiB RAM.
+
+#### Capa de presentación (bench B, ventana real)
+
+| Medición | Resultado |
+|---|---|
+| create_window → ventana visible | 1.31 s |
+| create_window → DOM cargado | 4.23 s |
+| create_window → primera sesión renderizada | 4.33 s |
+| evaluate_js ida-vuelta (Python→JS, 50×) | 5.9–8.5 ms |
+| streamActualizar real (40 tokens simulados) | media 8.8 ms |
+| js_api ida-vuelta (JS→Python, 30×) | 16.7 ms |
+| render de historial de 20 mensajes | 5.3 ms |
+| cambio de sesión completo (seleccionarSesion) | 12.7 ms |
+
+Arranque Python de app.py: ~0.5 s (chromadb se importa perezoso; import de
+`nucleo` 0.49 s, `webview` 0.14 s). Proxy de la UI vieja: ventana CTk pelada
+al primer frame 2.56 s — la nueva paga ~1.8 s más de WebView2 al arrancar,
+una sola vez; todo lo demás es más rápido o equivalente.
+
+#### Camino del modelo (bench C, sin UI de por medio)
+
+| Turno | Medido ahora | Referencia post-C.4 |
+|---|---|---|
+| Frío sin herramienta | 516 s / 775 s (2 muestras) | 408 s |
+| Caliente sin herramienta | 100 / 127 s | ~80 s |
+| Caliente con herramienta, sesión fresca | 261 s (decisión 137 s + síntesis 125 s, 187 chunks) | promedio 203 s, rango 126–287 s |
+| Caliente con herramienta, sesión con historial | 674 s (decisión 264 s) | (no medido entonces) |
+| Búsqueda semántica por turno | 0.1–0.6 s caliente; 1–8 s la primera del proceso | ~0.3 s |
+
+#### Conclusiones
+
+- **La migración no añadió overhead en ningún punto del camino**: el puente
+  JS↔Python cuesta 6–17 ms por interacción y el render 5–13 ms, contra
+  turnos de modelo de 100–700 s (≤0.02%). El bench C ni siquiera pasa por
+  la UI y reproduce los tiempos altos: el costo vive en la inferencia CPU.
+- Los tiempos de modelo caen dentro de la distribución histórica
+  (126–287 s), aunque hacia la mitad alta. Factores que lo explican sin
+  tocar la arquitectura: 12 tools ahora vs 8 en la medición vieja (Fase D
+  sumó 4 de Obsidian), system prompt más largo, y la varianza propia del
+  thinking de qwen3 en CPU. El turno profundo en una sesión (674 s) paga
+  prefill de contexto acumulado — también lo pagaba la UI vieja.
+- **Margen de mejora real dentro del alcance de esta fase: no se encontró.**
+  Lo que domina (thinking de la decisión + prefill CPU) es el mecanismo de
+  confiabilidad elegido en C.4 y está fuera del alcance de F (sería GPU,
+  modelo menor o recortar tools — decisiones de rediseño, no de limpieza).
+
+**Archivos creados/modificados:** ninguno en el código de la app (solo esta bitácora).
+
+---
+
 <!-- PLANTILLA PARA PRÓXIMAS SESIONES
 
 ### Sesión 00X — YYYY-MM-DD

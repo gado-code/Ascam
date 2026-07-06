@@ -1,0 +1,361 @@
+/* estilos.css — Fase E, diseño aprobado (referencia: app de Ollama para Windows).
+
+   Principios: cero decoración sin función. Sin gradientes, sin sombras,
+   sin vidrio, sin gestos de otro SO. Blanco/negro/grises; la jerarquía la
+   lleva la tipografía. Único acento de TODA la interfaz: coral #D85A30,
+   reservado EXCLUSIVAMENTE al diálogo de confirmación destructiva (Paso 4). */
+
+:root {
+  --fondo:            #FFFFFF;
+  --texto:            #1A1A1A;
+  --texto-secundario: rgba(0, 0, 0, 0.4);
+  --borde:            rgba(0, 0, 0, 0.08);
+  --borde-enfasis:    rgba(0, 0, 0, 0.1);
+  --fila-seleccionada: rgba(0, 0, 0, 0.045);
+  --coral:            #D85A30; /* SOLO confirmaciones destructivas */
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+/* Scrollbar fino y neutro (el de WebView2 por defecto es muy pesado) */
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.12); border-radius: 4px; }
+
+.layout {
+  display: flex;
+  height: 100vh;
+}
+
+.icono {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* ── Sidebar (180px fijo) ─────────────────────────────────────────────────── */
+
+.sidebar {
+  width: 180px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--borde);
+  padding: 12px 8px;
+}
+
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.icono-marca {
+  width: 20px;
+  height: 20px;
+  color: var(--texto);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--texto);
+  /* hover/normal: transparente — la selección es el único estado con fondo */
+  background: transparent;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+
+.item .icono { color: var(--texto-secundario); }
+
+.item.seleccionado { background: var(--fila-seleccionada); }
+
+.item.inerte { cursor: default; }
+
+/* Sidebar bloqueado durante la generación (paridad con bloquear_sidebar):
+   sin clics y con el texto atenuado — estado, no decoración. */
+.sidebar.bloqueada .item {
+  pointer-events: none;
+  color: var(--texto-secundario);
+}
+
+.sesiones {
+  flex: 1;
+  overflow-y: auto;
+  margin-top: 8px;
+  min-height: 0;
+}
+
+/* ── Panel principal ──────────────────────────────────────────────────────── */
+
+.principal {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cabecera {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--borde);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.secundario {
+  color: var(--texto-secundario);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Columna de contenido centrada, con aire a los lados */
+.columna {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* ── Mensajes: lista SIN burbujas, separación por espaciado ───────────────── */
+
+.zona-mensajes {
+  flex: 1;
+  overflow-y: auto;
+  padding: 28px 0;
+}
+
+.mensaje { margin-bottom: 28px; }
+.mensaje:last-child { margin-bottom: 0; }
+
+.mensaje .etiqueta {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--texto-secundario);
+  margin-bottom: 6px;
+}
+
+.mensaje .texto {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Placeholder "Ascam está pensando…" mientras no llega contenido real */
+.mensaje .texto.pensando { color: var(--texto-secundario); }
+
+/* ── Barra de entrada ─────────────────────────────────────────────────────── */
+
+.barra-entrada { padding: 12px 0 20px; }
+
+.fila-entrada {
+  display: flex;
+  gap: 8px;
+}
+
+#entrada {
+  flex: 1;
+  padding: 10px 14px;
+  font: inherit;
+  color: var(--texto);
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 8px;
+  outline: none;
+}
+
+#entrada::placeholder { color: var(--texto-secundario); }
+
+#entrada:focus { border-color: rgba(0, 0, 0, 0.3); }
+
+#entrada:disabled { background: var(--fondo); }
+
+#btn-enviar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--texto);
+  border-radius: 8px;
+  background: var(--texto);
+  color: #FFFFFF;
+  cursor: pointer;
+  padding: 0;
+}
+
+#btn-enviar:disabled {
+  background: var(--fondo);
+  border-color: var(--borde-enfasis);
+  color: var(--texto-secundario);
+  cursor: default;
+}
+
+/* ── Diálogo de confirmación (C.3) — único uso del coral en la interfaz ──── */
+
+.velo {
+  position: fixed;
+  inset: 0;
+  /* Velo plano (sin blur ni "vidrio"): solo atenúa y bloquea el fondo */
+  background: rgba(255, 255, 255, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.velo.oculto { display: none; }
+
+.dialogo-confirmacion {
+  background: var(--fondo);
+  border: 1px solid var(--coral);
+  border-radius: 8px;
+  padding: 20px 24px;
+  width: min(440px, calc(100vw - 48px));
+}
+
+.titulo-confirmacion {
+  color: var(--coral);
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+
+.cuerpo-confirmacion {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 18px;
+}
+
+.botones-confirmacion {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.btn-neutro,
+.btn-coral {
+  padding: 8px 16px;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn-neutro {
+  border: 1px solid var(--borde-enfasis);
+  background: var(--fondo);
+  color: var(--texto);
+}
+
+.btn-coral {
+  border: 1px solid var(--coral);
+  background: var(--coral);
+  color: #FFFFFF;
+}
+
+/* Botón de acción no destructiva en diálogos neutros (Aceptar): negro
+   sólido, misma jerarquía que el botón de enviar. */
+.btn-oscuro {
+  padding: 8px 16px;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--texto);
+  background: var(--texto);
+  color: #FFFFFF;
+}
+
+/* ── Menú contextual de sesión ────────────────────────────────────────────── */
+
+.menu-contextual {
+  position: fixed;
+  z-index: 20;
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 6px;
+  padding: 4px;
+  min-width: 140px;
+}
+
+.menu-contextual.oculto { display: none; }
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.menu-item:hover { background: var(--fila-seleccionada); }
+
+.menu-item .icono { color: var(--texto-secundario); }
+
+/* ── Diálogo neutro (renombrar) ───────────────────────────────────────────── */
+
+.dialogo-neutro {
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 8px;
+  padding: 20px 24px;
+  width: min(400px, calc(100vw - 48px));
+}
+
+.titulo-neutro {
+  color: var(--texto-secundario);
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+
+#entrada-renombrar {
+  width: 100%;
+  padding: 9px 12px;
+  margin-bottom: 18px;
+  font: inherit;
+  color: var(--texto);
+  background: var(--fondo);
+  border: 1px solid var(--borde-enfasis);
+  border-radius: 8px;
+  outline: none;
+}
+
+#entrada-renombrar:focus { border-color: rgba(0, 0, 0, 0.3); }
