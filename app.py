@@ -297,6 +297,11 @@ if __name__ == "__main__":
         width=980,
         height=640,
         min_size=(680, 460),
+        # El default de pywebview (False) inyecta user-select:none GLOBAL y
+        # hacía imposible seleccionar/copiar los mensajes del chat. Con True
+        # la selección funciona; estilos.css la apaga solo en los controles
+        # (sidebar, cabecera, botones, menú contextual).
+        text_select=True,
     )
     ventana.events.shown += _aplicar_icono
 
