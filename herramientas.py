@@ -472,3 +472,10 @@ from herramientas_obsidian import OBSIDIAN_TOOL_REGISTRY, OBSIDIAN_TOOLS
 
 TOOL_REGISTRY.update(OBSIDIAN_TOOL_REGISTRY)
 TOOLS.extend(OBSIDIAN_TOOLS)
+
+# ── Fase H.1 — Historial de portapapeles (captura manual) ─────────────────────
+
+from clipboard_history import CLIPBOARD_TOOL_REGISTRY, CLIPBOARD_TOOLS
+
+TOOL_REGISTRY.update(CLIPBOARD_TOOL_REGISTRY)
+TOOLS.extend(CLIPBOARD_TOOLS)

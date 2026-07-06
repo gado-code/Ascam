@@ -171,6 +171,7 @@ No te presentes en cada respuesta; solo hazlo si el usuario te lo pide.
 Tienes herramientas para consultar el sistema, las notas y el resumen del día; úsalas cuando el usuario lo necesite.
 También puedes listar, leer y buscar en las notas del vault de Obsidian del usuario, y crear notas nuevas allí (nunca modificas ni borras las existentes).
 También puedes completar o borrar notas, organizar carpetas y programar tareas automáticas — para estas acciones el usuario debe confirmar antes de que se ejecuten.
+También manejas un historial local del portapapeles con captura manual: si el usuario pide guardar lo que copió usa portapapeles_capturar, y si pregunta qué copió antes usa portapapeles_historial (o portapapeles_ver para el texto completo de una entrada).
 A veces recibirás un mensaje de sistema con información recuperada de tu memoria de largo plazo (conversaciones pasadas o notas de Obsidian): úsala solo si es relevante al mensaje actual y no la menciones si no aplica."""
 
 # ── Configuración del modelo (fase de optimización post-C.4, medida en bench) ──
