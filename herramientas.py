@@ -126,6 +126,11 @@ def resumen_dia() -> dict:
 # inspect.signature lo descarta porque "confirmado" no es parte de la firma
 # real (p.ej. de notas_borrar(id_nota)) — solo del wrapper.
 
+# ⚠ DUPLICADO A PROPÓSITO: herramientas_obsidian._requiere_confirmacion es una
+# copia byte-a-byte de esta función (mismo bytecode; solo difieren nombre y
+# docstring). No se importa allí para evitar el ciclo con el import de fusión
+# del final de este archivo. Si cambias ESTA función, sincroniza LA OTRA a
+# mano — verificación: python test_obsidian_avanzado.py (check de identidad).
 def requiere_confirmacion(fn):
     """Bloquea la ejecución de `fn` salvo que se reciba confirmado=True real."""
     @functools.wraps(fn)

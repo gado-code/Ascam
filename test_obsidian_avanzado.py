@@ -404,6 +404,26 @@ def test_frontmatter(vault: Path):
           f"resultado: {r}")
 
 
+def test_decorador_en_sync():
+    seccion("Decorador duplicado: identidad byte-a-byte con herramientas.py")
+
+    import herramientas
+
+    def dummy(x):
+        return x
+
+    wa = herramientas.requiere_confirmacion(dummy)
+    wb = ho._requiere_confirmacion(dummy)
+    check("bytecode del wrapper idéntico (co_code)",
+          wa.__code__.co_code == wb.__code__.co_code)
+    check("constantes idénticas (incluye el mensaje de error exacto)",
+          wa.__code__.co_consts == wb.__code__.co_consts)
+    import inspect
+    check("firma visible idéntica (confirmado oculto en ambas)",
+          inspect.signature(wa) == inspect.signature(wb)
+          and "confirmado" not in inspect.signature(wa).parameters)
+
+
 def test_registro_destructivas(vault: Path):
     seccion("Registro: las 2 nuevas son destructiva=True con schema")
 
@@ -432,6 +452,7 @@ def main():
     test_parsear_wikilink()
     test_extraer_wikilinks()
     test_enlace_apunta_a()
+    test_decorador_en_sync()
 
     with tempfile.TemporaryDirectory(prefix="ascam_vault_test_g_") as tmp:
         vault = Path(tmp)

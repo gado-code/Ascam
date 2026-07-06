@@ -495,6 +495,10 @@ def obsidian_listar_enlaces(nombre_o_ruta: str) -> dict:
 
 # ── Fase G — Herramientas destructivas: editar y frontmatter ──────────────────
 
+# ⚠ DUPLICADO A PROPÓSITO: copia byte-a-byte de herramientas.requiere_confirmacion
+# (mismo bytecode; solo difieren nombre y docstring). Si cambias LA OTRA,
+# sincroniza ESTA a mano — verificación: python test_obsidian_avanzado.py
+# (check de identidad).
 def _requiere_confirmacion(fn):
     """Bloquea la ejecución de `fn` salvo que se reciba confirmado=True real.
 
