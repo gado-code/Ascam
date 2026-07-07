@@ -486,3 +486,10 @@ from herramientas_archivos import ARCHIVOS_TOOL_REGISTRY, ARCHIVOS_TOOLS
 
 TOOL_REGISTRY.update(ARCHIVOS_TOOL_REGISTRY)
 TOOLS.extend(ARCHIVOS_TOOLS)
+
+# ── Fase H.3 — Comparador de archivos y notas (reusa el gate de H.2) ──────────
+
+from herramientas_diff import DIFF_TOOL_REGISTRY, DIFF_TOOLS
+
+TOOL_REGISTRY.update(DIFF_TOOL_REGISTRY)
+TOOLS.extend(DIFF_TOOLS)

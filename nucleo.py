@@ -173,6 +173,7 @@ También puedes listar, leer y buscar en las notas del vault de Obsidian del usu
 También puedes completar o borrar notas, organizar carpetas y programar tareas automáticas — para estas acciones el usuario debe confirmar antes de que se ejecuten.
 También manejas un historial local del portapapeles con captura manual: si el usuario pide guardar lo que copió usa portapapeles_capturar, y si pregunta qué copió antes usa portapapeles_historial (o portapapeles_ver para el texto completo de una entrada).
 También puedes leer archivos de texto y listar carpetas del equipo con archivos_leer y archivos_listar, pero SOLO dentro de las carpetas permitidas (Documentos, Escritorio, Descargas y el proyecto Ascam); si una ruta está fuera de esa lista, la herramienta la rechazará y debes explicárselo al usuario, no reintentar con trucos.
+También puedes comparar dos archivos o dos versiones de una nota con archivos_comparar (mismas carpetas permitidas): devuelve un unified diff crudo — resúmelo en lenguaje natural para el usuario en vez de pegarlo entero, salvo que pida el diff literal.
 A veces recibirás un mensaje de sistema con información recuperada de tu memoria de largo plazo (conversaciones pasadas o notas de Obsidian): úsala solo si es relevante al mensaje actual y no la menciones si no aplica."""
 
 # ── Configuración del modelo (fase de optimización post-C.4, medida en bench) ──

@@ -220,39 +220,62 @@ def _decodificar(datos: bytes) -> tuple[str | None, str | None, str | None]:
         )
 
 
+# ── Carga validada (gate completo + lectura + decodificación) ─────────────────
+
+def cargar_texto_validado(ruta_pedida: str) -> tuple[str | None, dict | None, str | None]:
+    """Gate de H.2 completo + carga: (texto, info, None) o (None, None, motivo).
+
+    info = {"ruta": Path canónica, "tamano_bytes": int, "codificacion": str}.
+
+    Este es el ÚNICO punto de entrada para que otros módulos (p.ej. el
+    comparador de H.3) lean texto del disco: pasar por acá garantiza
+    allowlist + denylist + límite de tamaño + manejo de encoding idénticos
+    a archivos_leer, sin duplicar el control de acceso en ningún lado.
+    """
+    ruta_ok, motivo = _validar_ruta(ruta_pedida)
+    if ruta_ok is None:
+        return None, None, motivo
+
+    try:
+        if not ruta_ok.exists():
+            return None, None, f"El archivo no existe: {ruta_ok}"
+        if ruta_ok.is_dir():
+            return None, None, (
+                f"'{ruta_ok}' es una carpeta, no un archivo. "
+                "Usá archivos_listar para ver su contenido."
+            )
+        if not ruta_ok.is_file():
+            return None, None, f"'{ruta_ok}' no es un archivo regular; no se puede leer."
+
+        tamano = ruta_ok.stat().st_size
+        if tamano > LIMITE_BYTES:
+            return None, None, (
+                f"El archivo '{ruta_ok.name}' pesa {tamano:,} bytes y el límite "
+                f"es {LIMITE_BYTES:,} (1 MiB). No se leyó para no desbordar la "
+                "memoria ni el contexto del modelo."
+            )
+
+        datos = ruta_ok.read_bytes()
+    except PermissionError:
+        return None, None, f"Windows denegó el acceso a '{ruta_ok}' (sin permisos de lectura)."
+    except OSError as e:
+        return None, None, f"No se pudo leer '{ruta_ok}': {e}"
+
+    texto, codificacion, motivo = _decodificar(datos)
+    if texto is None:
+        return None, None, f"'{ruta_ok.name}': {motivo}"
+
+    return texto, {"ruta": ruta_ok, "tamano_bytes": tamano, "codificacion": codificacion}, None
+
+
 # ── Herramientas ───────────────────────────────────────────────────────────────
 
 def archivos_leer(ruta: str, desde_caracter: int = 0) -> dict:
     """Lee un archivo de texto dentro de las carpetas permitidas."""
-    ruta_ok, motivo = _validar_ruta(ruta)
-    if ruta_ok is None:
-        return {"error": motivo}
-
-    try:
-        if not ruta_ok.exists():
-            return {"error": f"El archivo no existe: {ruta_ok}"}
-        if ruta_ok.is_dir():
-            return {"error": f"'{ruta_ok}' es una carpeta, no un archivo. Usá archivos_listar para ver su contenido."}
-        if not ruta_ok.is_file():
-            return {"error": f"'{ruta_ok}' no es un archivo regular; no se puede leer."}
-
-        tamano = ruta_ok.stat().st_size
-        if tamano > LIMITE_BYTES:
-            return {"error": (
-                f"El archivo pesa {tamano:,} bytes y el límite es "
-                f"{LIMITE_BYTES:,} (1 MiB). No se leyó para no desbordar la "
-                "memoria ni el contexto del modelo."
-            )}
-
-        datos = ruta_ok.read_bytes()
-    except PermissionError:
-        return {"error": f"Windows denegó el acceso a '{ruta_ok}' (sin permisos de lectura)."}
-    except OSError as e:
-        return {"error": f"No se pudo leer '{ruta_ok}': {e}"}
-
-    texto, codificacion, motivo = _decodificar(datos)
+    texto, info, motivo = cargar_texto_validado(ruta)
     if texto is None:
-        return {"error": f"'{ruta_ok.name}': {motivo}"}
+        return {"error": motivo}
+    ruta_ok, tamano, codificacion = info["ruta"], info["tamano_bytes"], info["codificacion"]
 
     try:
         desde = max(0, int(desde_caracter))
