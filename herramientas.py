@@ -555,3 +555,25 @@ from herramientas_musica import MUSICA_TOOL_REGISTRY, MUSICA_TOOLS
 
 TOOL_REGISTRY.update(MUSICA_TOOL_REGISTRY)
 TOOLS.extend(MUSICA_TOOLS)
+
+# ── Fase I.1 — Primitivas de control de cursor + freno de emergencia ─────────
+#
+# Nueva categoría CURSOR_CONTROL — MÁS sensible que SYSTEM_ACTION: no actúa
+# sobre un objetivo acotado (una ventana, una sesión de medios) sino sobre
+# CUALQUIER punto de la pantalla y CUALQUIER aplicación con foco (ver aviso
+# grande en el docstring de herramientas_cursor.py). Gobernanza mínima antes
+# de que cualquier fase futura las use de verdad: toggle fail-closed en
+# config_cursor.json, log detallado (cursor_control.log) y, sobre todo, el
+# FRENO DE EMERGENCIA — hooks WH_MOUSE_LL/WH_KEYBOARD_LL que detectan input
+# físico real del usuario (sin bandera *_INJECTED) y abortan la secuencia
+# en curso de inmediato.
+#
+# CURSOR_TOOLS está intencionalmente vacía: el modelo NO puede invocar estas
+# primitivas todavía. Solo quedan en TOOL_REGISTRY para que I.2 (localización
+# por OCR), I.3 (allowlist) y I.4 (gate de irreversibilidad con C.3) puedan
+# construir sobre ellas.
+
+from herramientas_cursor import CURSOR_TOOL_REGISTRY, CURSOR_TOOLS
+
+TOOL_REGISTRY.update(CURSOR_TOOL_REGISTRY)
+TOOLS.extend(CURSOR_TOOLS)

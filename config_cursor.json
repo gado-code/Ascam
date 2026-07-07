@@ -1,0 +1,26 @@
+{
+    "_comentario": [
+        "Configuracion del control de cursor de Ascam (Fase I.1, categoria",
+        "CURSOR_CONTROL — mas sensible que SYSTEM_ACTION: mueve el mouse y",
+        "teclea en CUALQUIER punto de la pantalla, dentro de CUALQUIER",
+        "aplicacion con foco, sin acotar el objetivo).",
+        "",
+        "cursor_habilitado: false = ninguna primitiva de cursor se ejecuta.",
+        "Si este archivo falta o esta roto, mismo efecto (fail-closed).",
+        "",
+        "Cada accion individual (mover/click/escribir/scroll) y cada abort",
+        "del freno de emergencia quedan registrados en cursor_control.log",
+        "(cubierto por el patron *.log del .gitignore: nunca se sube al",
+        "repo). El freno de emergencia (hooks WH_MOUSE_LL/WH_KEYBOARD_LL)",
+        "esta SIEMPRE activo mientras corre cualquier secuencia, sin",
+        "importar este toggle — este archivo solo decide si se ejecuta algo.",
+        "",
+        "Alcance I.1: solo las primitivas base + el freno de emergencia. El",
+        "modelo NO puede invocar estas herramientas todavia (CURSOR_TOOLS",
+        "vacia a proposito) — eso llega en fases posteriores (I.2/I.3/I.4).",
+        "",
+        "Los cambios en este archivo aplican en la siguiente accion, sin",
+        "reiniciar Ascam."
+    ],
+    "cursor_habilitado": true
+}
