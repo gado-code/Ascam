@@ -539,3 +539,19 @@ from herramientas_ventanas import VENTANAS_TOOL_REGISTRY, VENTANAS_TOOLS
 
 TOOL_REGISTRY.update(VENTANAS_TOOL_REGISTRY)
 TOOLS.extend(VENTANAS_TOOLS)
+
+# ── Fase H.7 — Control de reproductor de música (SMTC, sin API de terceros) ───
+#
+# musica_controlar usa la categoría SYSTEM_ACTION (mismo criterio que
+# ventana_enfocar de H.6): actúa sobre el sistema (play/pause/siguiente/
+# anterior) pero es reversible y no destruye nada del usuario → sin gate
+# C.3. musica_estado es SAFE_READONLY normal. Control vía System Media
+# Transport Controls (Windows.Media.Control, familia pywinrt de H.5) —
+# funciona con cualquier app que se integre con los controles multimedia
+# de Windows (Spotify, VLC, navegadores, etc.) sin API keys ni código
+# específico por app: ver docstring de herramientas_musica.py.
+
+from herramientas_musica import MUSICA_TOOL_REGISTRY, MUSICA_TOOLS
+
+TOOL_REGISTRY.update(MUSICA_TOOL_REGISTRY)
+TOOLS.extend(MUSICA_TOOLS)

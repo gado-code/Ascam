@@ -22,3 +22,7 @@ winrt-Windows.Graphics.Imaging>=3.2
 winrt-Windows.Media.Ocr>=3.2
 winrt-Windows.Storage>=3.2
 winrt-Windows.Storage.Streams>=3.2
+# Fase H.7: control de reproductor via System Media Transport Controls
+# (Windows.Media.Control) — sin API de Spotify ni ninguna otra API de
+# terceros; ver herramientas_musica.py.
+winrt-Windows.Media.Control>=3.2
