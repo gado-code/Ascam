@@ -145,6 +145,14 @@ class PuenteUI:
 
 PUENTE = PuenteUI()
 
+# Fase I.4: navegador_ejecutar_tarea pide confirmación de pasos irreversibles
+# DESDE DENTRO de su propia ejecución (no vía el gate externo de
+# destructiva=True) — necesita el MISMO canal real (modal + clic del
+# usuario) que C.3 ya usa, sin que herramientas_tarea.py importe app.py
+# (ciclo UI→herramientas). Se registra una sola vez, acá.
+import herramientas_tarea
+herramientas_tarea.registrar_confirmador(PUENTE.pedir_confirmacion)
+
 
 # ── Fase D — Heartbeat: entrega de resultados del scheduler ───────────────────
 

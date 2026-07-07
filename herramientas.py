@@ -603,3 +603,19 @@ from herramientas_navegador import NAVEGADOR_TOOL_REGISTRY, NAVEGADOR_TOOLS
 
 TOOL_REGISTRY.update(NAVEGADOR_TOOL_REGISTRY)
 TOOLS.extend(NAVEGADOR_TOOLS)
+
+# ── Fase I.4 — Orquestación de alto nivel + gate de irreversibilidad ─────────
+#
+# navegador_ejecutar_tarea: ÚNICA herramienta de toda la Fase I expuesta al
+# modelo (TAREA_TOOLS deja de estar vacía) — orquesta I.3 (navegar) + I.2
+# (localizar por texto) + I.1 (mover/click/escribir/scroll) en pasos de alto
+# nivel. Categoría CURSOR_CONTROL: destructiva=False a nivel TOOL_REGISTRY
+# (el gate de C.3 no aplica a la herramienta completa, sino a pasos
+# INDIVIDUALES marcados irreversibles dentro de su propia ejecución — ver
+# el docstring de herramientas_tarea.py para el diseño completo de esa
+# integración con C.3 y su interacción con el freno de emergencia de I.1).
+
+from herramientas_tarea import TAREA_TOOL_REGISTRY, TAREA_TOOLS
+
+TOOL_REGISTRY.update(TAREA_TOOL_REGISTRY)
+TOOLS.extend(TAREA_TOOLS)
