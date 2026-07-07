@@ -493,3 +493,22 @@ from herramientas_diff import DIFF_TOOL_REGISTRY, DIFF_TOOLS
 
 TOOL_REGISTRY.update(DIFF_TOOL_REGISTRY)
 TOOLS.extend(DIFF_TOOLS)
+
+# ── Fase H.4 — Búsqueda web controlada (categoría EXTERNAL_EXPOSURE) ──────────
+#
+# Primera herramienta que SALE de esta computadora — excepción consciente a
+# la regla "100% local" del proyecto, contenida en herramientas_web.py.
+#
+# Categorías del registro a partir de H.4 (campo opcional "categoria"):
+#   · sin campo, destructiva=False → SAFE_READONLY  (local, solo lectura)
+#   · sin campo, destructiva=True  → DESTRUCTIVE    (gate C.3: diálogo +
+#                                                    decorador confirmado=True)
+#   · "EXTERNAL_EXPOSURE"          → no modifica nada local (C.3 no aplica),
+#     pero envía datos hacia afuera; su contención vive DENTRO de la
+#     herramienta: toggle offline estricto en config_web.json, límite por
+#     hora y log de auditoría obligatorio (busquedas_web.log).
+
+from herramientas_web import WEB_TOOL_REGISTRY, WEB_TOOLS
+
+TOOL_REGISTRY.update(WEB_TOOL_REGISTRY)
+TOOLS.extend(WEB_TOOLS)
