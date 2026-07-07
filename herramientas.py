@@ -584,3 +584,22 @@ from herramientas_cursor import CURSOR_TOOL_REGISTRY, CURSOR_TOOLS
 
 TOOL_REGISTRY.update(CURSOR_TOOL_REGISTRY)
 TOOLS.extend(CURSOR_TOOLS)
+
+# ── Fase I.3 — Navegación de Brave con allowlist + verificación OCR ─────────
+#
+# navegador_abrir: categoría CURSOR_CONTROL (mismo criterio que I.1, no
+# I.2 — es una acción real sobre un navegador de verdad, no una lectura
+# pasiva). USA sin duplicar: herramientas_cursor.py (I.1, extendido acá
+# con cursor_atajo_teclado para Ctrl+L/Enter), herramientas_pantalla.py
+# (I.2, pantalla_localizar_texto para verificar la barra de direcciones
+# real por OCR) y herramientas_ventanas.py (H.6, para identificar y
+# enfocar la ventana nueva). Doble validación de dominio (allowlist en
+# dominios_permitidos.json ANTES de escribir la URL + OCR DESPUÉS de
+# navegar) y ventana en modo invitado (--guest --new-window: nunca toca
+# el perfil/sesión real del usuario). NAVEGADOR_TOOLS vacía a propósito
+# — se expone recién en I.4 (gate de irreversibilidad con C.3).
+
+from herramientas_navegador import NAVEGADOR_TOOL_REGISTRY, NAVEGADOR_TOOLS
+
+TOOL_REGISTRY.update(NAVEGADOR_TOOL_REGISTRY)
+TOOLS.extend(NAVEGADOR_TOOLS)

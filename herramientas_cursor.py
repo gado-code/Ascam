@@ -1,13 +1,22 @@
 """herramientas_cursor.py — Primitivas de control de cursor + freno de
-emergencia (Fase I.1).
+emergencia (Fase I.1; extendido en I.3 con atajos de teclado).
 
-Cinco funciones, alcance ESTRICTO de esta fase:
+Seis funciones, alcance ESTRICTO de estas fases:
 
   - cursor_mover              : mueve el cursor a coordenadas x/y absolutas
   - cursor_click              : click (izquierdo/derecho, simple/doble) en
                                 la posición ACTUAL del cursor
   - cursor_escribir           : simula tecleo de texto en el foco actual
   - cursor_scroll             : scroll (arriba/abajo) en la posición actual
+  - cursor_atajo_teclado      : (I.3) envía una combinación de teclas (p.ej.
+                                ['ctrl','l'], ['enter']) al foco actual —
+                                cursor_escribir solo tipea texto Unicode
+                                literal y no puede expresar atajos/teclas de
+                                control; esto completa el vocabulario que el
+                                propio docstring de I.1 preveía que fases
+                                futuras construirían encima, sin duplicar
+                                nada: reusa el mismo SendInput, la misma
+                                validación y el MISMO freno de emergencia.
   - cursor_ejecutar_secuencia : corre una lista de las acciones anteriores
                                 bajo UN SOLO freno de emergencia continuo
 
@@ -123,13 +132,40 @@ _FORMATO_FECHA = "%Y-%m-%d %H:%M:%S"
 
 _TIMEOUT_INSTALACION_FRENO = 2.0  # segundos para confirmar el hook activo
 
-_TIPOS_VALIDOS = ("mover", "click", "escribir", "scroll")
+_TIPOS_VALIDOS = ("mover", "click", "escribir", "scroll", "atajo")
 _BOTONES_VALIDOS = ("izquierdo", "derecho")
 _CLICS_VALIDOS = ("simple", "doble")
 _DIRECCIONES_VALIDAS = ("arriba", "abajo")
 _MAX_TEXTO = 5000
 _MAX_SCROLL_CANTIDAD = 50
 _MAX_CARACTERES_LOG = 200
+_MAX_TECLAS_ATAJO = 5
+
+# Nombres de tecla -> código de tecla virtual Win32 (VK_*). Letras y
+# dígitos se resuelven aparte (ord() coincide con el VK en Win32).
+_TECLAS_VK_NOMBRE = {
+    "ctrl": 0x11, "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "enter": 0x0D, "return": 0x0D, "intro": 0x0D,
+    "escape": 0x1B, "esc": 0x1B,
+    "tab": 0x09,
+    "backspace": 0x08,
+    "delete": 0x2E, "supr": 0x2E, "del": 0x2E,
+    "espacio": 0x20, "space": 0x20,
+    "home": 0x24, "end": 0x23,
+    "arriba": 0x26, "abajo": 0x28, "izquierda": 0x25, "derecha": 0x27,
+}
+
+
+def _vk_de_tecla(tecla: str):
+    """Nombre de tecla -> código VK, o None si no se reconoce."""
+    t = tecla.strip().lower()
+    if t in _TECLAS_VK_NOMBRE:
+        return _TECLAS_VK_NOMBRE[t]
+    if len(t) == 1 and (t.isalpha() or t.isdigit()):
+        return ord(t.upper())
+    return None
 
 
 def _cargar_config() -> tuple[dict | None, str | None]:
@@ -178,6 +214,8 @@ def _detalle_accion(accion: dict) -> str:
         return f"ESCRIBIR '{plano}'"
     if tipo == "scroll":
         return f"SCROLL {accion.get('direccion', 'abajo')} x{accion.get('cantidad', 3)}"
+    if tipo == "atajo":
+        return f"ATAJO {'+'.join(str(t) for t in accion.get('teclas', []))}"
     return f"ACCION {tipo}"
 
 
@@ -294,6 +332,13 @@ def _enviar_mouse_input(dx: int, dy: int, datos: int, flags: int) -> int:
 def _enviar_tecla_unicode(codigo_utf16: int, presionar: bool) -> int:
     flags = KEYEVENTF_UNICODE if presionar else (KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
     inp = INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, codigo_utf16, flags, 0, 0))
+    return _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+
+def _enviar_tecla_vk(vk: int, presionar: bool) -> int:
+    """Tecla de CONTROL/VIRTUAL (no texto): wVk en vez de KEYEVENTF_UNICODE."""
+    flags = 0 if presionar else KEYEVENTF_KEYUP
+    inp = INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, flags, 0, 0))
     return _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
@@ -464,6 +509,13 @@ def _validar_accion(accion) -> str | None:
             return "'cantidad' debe ser un entero"
         if not (1 <= cantidad <= _MAX_SCROLL_CANTIDAD):
             return f"'cantidad' debe estar entre 1 y {_MAX_SCROLL_CANTIDAD}"
+    elif tipo == "atajo":
+        teclas = accion.get("teclas")
+        if not isinstance(teclas, list) or not teclas or len(teclas) > _MAX_TECLAS_ATAJO:
+            return f"'teclas' debe ser una lista de 1 a {_MAX_TECLAS_ATAJO} nombres de tecla"
+        for t in teclas:
+            if _vk_de_tecla(str(t)) is None:
+                return f"tecla desconocida: '{t}'"
     return None
 
 
@@ -541,6 +593,30 @@ def _scroll_impl(direccion: str, cantidad: int) -> dict:
     return {"ok": True, "tipo": "scroll", "direccion": direccion, "cantidad": cantidad}
 
 
+def _atajo_impl(teclas: list) -> dict:
+    """Envía una combinación de teclas: modificadores presionados en orden,
+    tecla principal presionada+soltada, modificadores soltados en orden
+    inverso. Atómico (no hay chequeo de freno a mitad — el chord dura pocos
+    ms, igual que mover/click/scroll)."""
+    vks = [_vk_de_tecla(str(t)) for t in teclas]
+    if any(vk is None for vk in vks):
+        return {"error": "una o más teclas del atajo son desconocidas"}
+
+    presionadas = []
+    try:
+        for vk in vks:
+            if _enviar_tecla_vk(vk, True) != 1:
+                return {"error": f"SendInput rechazó una tecla del atajo (error {ctypes.get_last_error()})."}
+            presionadas.append(vk)
+            time.sleep(0.015)
+        time.sleep(0.02)
+    finally:
+        for vk in reversed(presionadas):
+            _enviar_tecla_vk(vk, False)
+            time.sleep(0.015)
+    return {"ok": True, "tipo": "atajo", "teclas": list(teclas)}
+
+
 def _ejecutar_una(accion: dict, freno: _FrenoEmergencia) -> dict:
     tipo = accion["tipo"]
     try:
@@ -552,6 +628,8 @@ def _ejecutar_una(accion: dict, freno: _FrenoEmergencia) -> dict:
             return _escribir_impl(str(accion["texto"]), freno)
         if tipo == "scroll":
             return _scroll_impl(accion.get("direccion", "abajo"), int(accion.get("cantidad", 3)))
+        if tipo == "atajo":
+            return _atajo_impl(accion["teclas"])
         return {"error": f"tipo de acción desconocido: '{tipo}'"}
     except Exception as e:
         return {"error": f"falló la acción '{tipo}': {e}"}
@@ -651,9 +729,16 @@ def cursor_scroll(direccion: str = "abajo", cantidad: int = 3) -> dict:
     })
 
 
+def cursor_atajo_teclado(teclas: list) -> dict:
+    """Envía una combinación de teclas (p.ej. ['ctrl','l'], ['enter']) al
+    foco actual. Para atajos/teclas de control — texto literal es
+    cursor_escribir."""
+    return _una_accion({"tipo": "atajo", "teclas": list(teclas)})
+
+
 def cursor_ejecutar_secuencia(acciones: list) -> dict:
-    """Ejecuta una lista de acciones (mover/click/escribir/scroll) bajo UN
-    solo freno de emergencia continuo durante toda la secuencia."""
+    """Ejecuta una lista de acciones (mover/click/escribir/scroll/atajo)
+    bajo UN solo freno de emergencia continuo durante toda la secuencia."""
     if not isinstance(acciones, list) or not acciones:
         return {"error": "'acciones' debe ser una lista no vacía de acciones."}
     return _ejecutar_con_freno(acciones)
@@ -689,6 +774,12 @@ CURSOR_TOOL_REGISTRY: dict = {
     },
     "cursor_scroll": {
         "fn": cursor_scroll,
+        "destructiva": False,
+        "categoria": "CURSOR_CONTROL",
+        "descripcion_humana": lambda _: "",
+    },
+    "cursor_atajo_teclado": {
+        "fn": cursor_atajo_teclado,
         "destructiva": False,
         "categoria": "CURSOR_CONTROL",
         "descripcion_humana": lambda _: "",
