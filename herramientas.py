@@ -524,3 +524,18 @@ from herramientas_pantalla import PANTALLA_TOOL_REGISTRY, PANTALLA_TOOLS
 
 TOOL_REGISTRY.update(PANTALLA_TOOL_REGISTRY)
 TOOLS.extend(PANTALLA_TOOLS)
+
+# ── Fase H.6 — Control de ventanas (listar + enfocar únicamente) ──────────────
+#
+# Nueva categoría SYSTEM_ACTION (ventana_enfocar): acción sobre el sistema
+# operativo — cambia el foco entre ventanas ya abiertas — pero reversible y
+# 100% local: ni destructiva (no cierra ni modifica nada → sin gate C.3) ni
+# de exposición (nada sale de la máquina → sin toggle/log de H.4/H.5).
+# ventanas_listar es SAFE_READONLY normal. ⚠ Cerrar ventanas o matar
+# procesos quedó explícitamente fuera de H.6: si se agrega en el futuro es
+# DESTRUCTIVE con gate C.3 obligatorio (aviso grande en herramientas_ventanas.py).
+
+from herramientas_ventanas import VENTANAS_TOOL_REGISTRY, VENTANAS_TOOLS
+
+TOOL_REGISTRY.update(VENTANAS_TOOL_REGISTRY)
+TOOLS.extend(VENTANAS_TOOLS)
