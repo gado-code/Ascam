@@ -9,5 +9,16 @@ winotify>=1.1.0
 # Fase G: frontmatter de Obsidian (obsidian_actualizar_frontmatter).
 # Ya venía instalada como dependencia transitiva de chromadb.
 pyyaml>=6.0
-# Solo para regenerar los íconos (generar_icono.py), no para correr la app:
-# pillow
+# Fase H.5: captura de pantalla (ImageGrab). Pillow pasó de opcional
+# (solo generar_icono.py) a requerida.
+pillow>=10.0
+# Fase H.5: OCR 100% local con el motor nativo de Windows
+# (Windows.Media.Ocr) vía los bindings pywinrt de Microsoft.
+winrt-runtime>=3.2
+winrt-Windows.Foundation>=3.2
+winrt-Windows.Foundation.Collections>=3.2
+winrt-Windows.Globalization>=3.2
+winrt-Windows.Graphics.Imaging>=3.2
+winrt-Windows.Media.Ocr>=3.2
+winrt-Windows.Storage>=3.2
+winrt-Windows.Storage.Streams>=3.2

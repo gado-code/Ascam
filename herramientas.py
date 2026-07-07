@@ -512,3 +512,15 @@ from herramientas_web import WEB_TOOL_REGISTRY, WEB_TOOLS
 
 TOOL_REGISTRY.update(WEB_TOOL_REGISTRY)
 TOOLS.extend(WEB_TOOLS)
+
+# ── Fase H.5 — Lectura de pantalla con OCR local ──────────────────────────────
+#
+# EXTERNAL_EXPOSURE variante LOCAL: no toca la red (OCR nativo de Windows),
+# pero ve todo lo visible en pantalla → misma gobernanza que web_buscar
+# (toggle en config_pantalla.json, log auditable, retención corta) y además
+# INVOCACIÓN EXCLUSIVAMENTE MANUAL (nunca heartbeat, nunca background).
+
+from herramientas_pantalla import PANTALLA_TOOL_REGISTRY, PANTALLA_TOOLS
+
+TOOL_REGISTRY.update(PANTALLA_TOOL_REGISTRY)
+TOOLS.extend(PANTALLA_TOOLS)

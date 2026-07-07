@@ -30,6 +30,10 @@ Thumbs.db
 # Logs
 *.log
 
+# Capturas de pantalla de Fase H.5 (imágenes con contenido personal;
+# el texto extraído vive en memoria.db, también ignorada)
+capturas/
+
 # Resultados de scripts de medición (bakeoff, regresión, smoke) — regenerables
 bakeoff_c4_*.json
 smoke_out.txt
