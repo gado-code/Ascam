@@ -519,6 +519,13 @@ TOOLS.extend(WEB_TOOLS)
 # pero ve todo lo visible en pantalla → misma gobernanza que web_buscar
 # (toggle en config_pantalla.json, log auditable, retención corta) y además
 # INVOCACIÓN EXCLUSIVAMENTE MANUAL (nunca heartbeat, nunca background).
+#
+# Extendido en Fase I.2: pantalla_localizar_texto (mismo módulo, misma
+# categoría y mismo toggle/log) devuelve líneas y palabras con coordenadas
+# ABSOLUTAS de pantalla — el "ver con coordenadas" que necesita un modelo
+# sin visión para saber DÓNDE está algo, sin ejecutar ninguna acción. A
+# diferencia de CURSOR_CONTROL (I.1), esta SÍ se expone al modelo (solo
+# lectura, no mueve/clickea nada).
 
 from herramientas_pantalla import PANTALLA_TOOL_REGISTRY, PANTALLA_TOOLS
 
