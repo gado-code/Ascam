@@ -1,0 +1,55 @@
+# pyproject.toml — SOLO configuración de herramientas de análisis estático
+# (auditoría Fase 3). No convierte el proyecto en un paquete instalable: no
+# hay [build-system] a propósito. Ascam se sigue corriendo con app.py y sus
+# dependencias de requirements.txt.
+
+# ── ruff ────────────────────────────────────────────────────────────────────
+# Nivel elegido y por qué: se prioriza la categoría "bug probable" sobre el
+# estilo. Se habilitan F (pyflakes: variables sin usar, nombres indefinidos,
+# imports rotos) y B (flake8-bugbear: bugs probables como zip sin strict,
+# mutable default args, etc.). Las reglas de PURO ESTILO que chocan con
+# decisiones deliberadas del proyecto se ignoran, documentadas una por una:
+#   · E402 (import no al tope del archivo): el proyecto usa imports PEREZOSOS
+#     a propósito (winrt, chromadb, yaml, schedule, customtkinter…) para que
+#     la app arranque aunque falte un paquete opcional y para no pagar imports
+#     caros si la herramienta no se usa. No es un bug.
+#   · E741 (nombre de variable ambiguo 'l'): aparece en comprehensions cortas
+#     sobre líneas de OCR; legibilidad menor, no un bug. Se deja pasar salvo
+#     donde ya se limpió.
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "B"]
+ignore = [
+    "E402",  # imports perezosos deliberados (ver arriba)
+    "E741",  # 'l' en comprehensions de OCR (estilo, no bug)
+]
+
+# ── mypy ────────────────────────────────────────────────────────────────────
+# Nivel elegido y por qué: NO se usa --strict. El código no fue escrito con
+# tipado estricto desde el inicio (es un proyecto de app, no una librería con
+# API tipada), así que --strict generaría cientos de "anotación faltante"
+# cosméticos que no representan bugs y obligarían a reescribir todo. Se usa el
+# nivel por defecto de mypy + ignore_missing_imports (varias deps —winrt,
+# chromadb, customtkinter, webview, ollama— no traen stubs de tipos). El
+# objetivo de la auditoría es que NINGÚN error de mypy represente un bug real
+# de runtime; los que quedan (anotaciones faltantes, patrones import/except
+# None guardados, y falsos positivos donde mypy no ve un invariante de
+# runtime) están triados y documentados en el reporte de Fase 3.
+[tool.mypy]
+ignore_missing_imports = true
+# Los tests y scripts de benchmark no son parte del set auditado.
+exclude = '(^test_|^bakeoff_|^regresion_uso)'
+
+# ── bandit ──────────────────────────────────────────────────────────────────
+# Se corre sobre los módulos de producción. Meta: cero hallazgos ALTA o MEDIA
+# sin justificar. Los falsos positivos se marcan con `# nosec BXXX` + comentario
+# del motivo en la línea correspondiente (no se silencian sin explicación). Los
+# hallazgos de severidad BAJA (B110 try/except/pass de limpieza best-effort,
+# B404 import subprocess) se documentan en el reporte y se dejan como no
+# bloqueantes, salvo los relacionados a subprocess con posible input no
+# confiable (B603), que sí se justifican por línea.
+[tool.bandit]
+# El escaneo se invoca explícitamente sobre la lista de módulos de producción
+# en la auditoría; esta sección queda como ancla de configuración.

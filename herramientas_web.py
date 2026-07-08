@@ -232,7 +232,12 @@ def _buscar_en_motor(consulta: str, max_resultados: int) -> tuple[list[dict] | N
     url = _URL_BUSQUEDA + "?" + urllib.parse.urlencode({"q": consulta})
     peticion = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
-        with urllib.request.urlopen(peticion, timeout=_TIMEOUT_SEGUNDOS) as respuesta:
+        # nosec B310 — el esquema y el host son una CONSTANTE hardcodeada
+        # (_URL_BUSQUEDA = "https://html.duckduckgo.com/html/"): nunca file://
+        # ni un esquema custom. La consulta del usuario entra solo como valor
+        # del parámetro 'q' vía urlencode (percent-encoded), no puede alterar
+        # esquema ni host. Falso positivo del check de urlopen.
+        with urllib.request.urlopen(peticion, timeout=_TIMEOUT_SEGUNDOS) as respuesta:  # nosec B310
             html = respuesta.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         return None, (

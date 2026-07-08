@@ -97,7 +97,7 @@ import ctypes
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 — se usa solo para lanzar Brave con ruta validada y args fijos (ver navegador_abrir)
 import time
 from ctypes import wintypes
 from datetime import datetime
@@ -337,7 +337,13 @@ def navegador_abrir(url: str) -> dict:
     # 3) Ventana NUEVA y dedicada, perfil invitado (aislado).
     ids_antes = _hwnds_brave_actuales()
     try:
-        subprocess.Popen([str(ruta_brave), "--guest", "--new-window"])
+        # nosec B603 — sin shell, argumentos como lista fija. `ruta_brave`
+        # viene de _detectar_brave() (rutas hardcodeadas de Program Files,
+        # validadas con .is_file()), no del modelo ni del usuario. Los args
+        # son literales ("--guest", "--new-window"). La URL NUNCA se pasa como
+        # argumento de línea de comandos: se teclea después vía Ctrl+L (decisión
+        # de diseño de I.3). No hay input no confiable en esta invocación.
+        subprocess.Popen([str(ruta_brave), "--guest", "--new-window"])  # nosec B603
     except Exception as e:
         _registrar("FALLIDA (no se pudo lanzar Brave)", url_pedida, host, str(e))
         return {"error": f"No se pudo abrir Brave: {e}"}
