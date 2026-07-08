@@ -22,6 +22,11 @@ chroma_db/
 # versionado; el archivo real con la ruta nunca se sube.
 config_obsidian.json
 
+# Config del escaneo de privacidad: contiene el email corporativo real a
+# buscar en el historial (dato identificable). Mismo patrón que
+# config_obsidian.json — el .example versionado documenta el formato.
+config_privacidad.json
+
 # Configuración de Claude / editores
 .claude/
 

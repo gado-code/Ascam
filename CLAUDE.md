@@ -30,11 +30,12 @@ antes de tocar cualquier pieza de seguridad o de hacer git push.
   bug.
 - **Identidad de git**: corregida a `gado-code` / `daritmorgado@gmail.com`
   desde el commit `81f82b3` (`feat(H.2)`) en adelante. Los commits anteriores,
-  hasta `93c063f` (`feat(H.1)`) inclusive, siguen con el email corporativo
-  `email-corporativo-redactado@ejemplo.com` — 41 commits en total. Esto se resuelve
-  con `git-filter-repo` + `.mailmap` en una sesión aparte, con el usuario
-  presente, después de que apruebe el reporte de auditoría. **No reescribir el
-  historial sin esa aprobación explícita.**
+  hasta `93c063f` (`feat(H.1)`) inclusive, siguen con un email corporativo
+  distinto — 41 commits en total (el detalle exacto vive en `.mailmap`, no
+  aquí, para no repetir el dato identificable en un archivo de texto plano).
+  Esto se resuelve con `git-filter-repo` + `.mailmap` en una sesión aparte, con
+  el usuario presente, después de que apruebe el reporte de auditoría. **No
+  reescribir el historial sin esa aprobación explícita.**
 - **Cada fix, su propio commit revertible.** Nunca un commit gigante con
   varios arreglos mezclados. Verificar en vivo antes de cerrar cualquier
   tarea — correr la suite, no solo asumir que el diff es correcto.

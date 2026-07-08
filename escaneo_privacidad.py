@@ -40,8 +40,31 @@ if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 RAIZ = Path(__file__).resolve().parent
+_CONFIG_PRIVACIDAD_PATH = RAIZ / "config_privacidad.json"
 
-EMAIL_CORPORATIVO = "email-corporativo-redactado@ejemplo.com"
+
+def _cargar_email_corporativo() -> str | None:
+    """Lee el email a buscar desde config_privacidad.json (NO versionado).
+
+    El email corporativo es un dato identificable — no vive hardcodeado en
+    el código de un repo público (mismo motivo por el que VAULT_PATH se movió
+    a config_obsidian.json en esta misma auditoría). Si el archivo falta, está
+    roto, o no define 'email_corporativo', se devuelve None: fail-closed, el
+    script entero se niega a correr (ver main) en vez de reportar "sin
+    hallazgos" cuando en realidad no pudo verificar nada.
+    """
+    try:
+        crudo = json.loads(_CONFIG_PRIVACIDAD_PATH.read_text(encoding="utf-8"))
+        email = crudo.get("email_corporativo")
+        if isinstance(email, str) and email.strip():
+            return email.strip()
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+EMAIL_CORPORATIVO = _cargar_email_corporativo()
+
 # Usuario de Windows a buscar en las rutas del historial. Se detecta del
 # entorno (o de getpass como respaldo) — NO se hardcodea ningún nombre real:
 # el repo es público y el escáner audita el repo de quien lo corra, sea quien
@@ -234,6 +257,19 @@ def main() -> int:
     parser.add_argument("--json", metavar="ARCHIVO", help="además, volcar el resultado crudo a este archivo JSON")
     parser.add_argument("--silencioso", action="store_true", help="solo imprime el resumen final, no el detalle")
     args = parser.parse_args()
+
+    if EMAIL_CORPORATIVO is None:
+        print(f"\n{ROJO}{NEGRITA}✘ No se pudo cargar la configuración de privacidad{RESET}")
+        print(
+            f"  Falta '{_CONFIG_PRIVACIDAD_PATH.name}' (o no define 'email_corporativo') en "
+            f"{_CONFIG_PRIVACIDAD_PATH.parent}.\n"
+            f"  Copiá '{_CONFIG_PRIVACIDAD_PATH.stem}.example.json' a "
+            f"'{_CONFIG_PRIVACIDAD_PATH.name}' y completá el email a buscar.\n"
+            "  Fail-closed: sin esto el escaneo NO puede verificar el hallazgo (a)/(a-bis) "
+            "de email corporativo, así que se niega a correr en vez de reportar "
+            "'sin hallazgos' sin haber podido chequear nada.\n"
+        )
+        return 1
 
     print(f"\n{NEGRITA}{'═' * 64}")
     print("  ASCAM-B — Escaneo de privacidad del historial completo de git")
