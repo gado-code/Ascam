@@ -25,6 +25,7 @@
         "ollama.com",
         "notion.so",
         "stackoverflow.com",
-        "pypi.org"
+        "pypi.org",
+        "localhost"
     ]
 }
