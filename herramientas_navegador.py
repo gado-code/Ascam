@@ -120,6 +120,15 @@ _ESPERA_TRAS_FOCO = 0.3
 _ESPERA_ENTRE_PASOS = 0.2
 _ESPERA_CARGA_PAGINA = 2.5
 _ALTO_FRANJA_BARRA = 130   # px: pestañas + barra de direcciones de Brave
+
+# Verificación OCR de la barra de direcciones: reintentos con espera corta.
+# La barra puede tardar en pintar el dominio final tras la carga (redirects,
+# render diferido) y el OCR nativo sobre esa franja es intermitente
+# (limitación conocida desde I.4). Reintentar SOLO mejora el lado del éxito:
+# si el dominio pedido nunca aparece, se sigue tratando como FALLO igual que
+# antes — nunca se relaja la exigencia de que el dominio visible coincida.
+_INTENTOS_VERIFICACION_OCR = 3
+_ESPERA_REINTENTO_OCR = 0.7
 _MAX_CARACTERES_LOG = 300
 
 _RUTAS_BRAVE_CANDIDATAS = [
@@ -256,6 +265,43 @@ def _rect_ventana(hwnd: int):
     return (r.left, r.top, r.right - r.left, r.bottom - r.top)
 
 
+def _verificar_dominio_ocr(hwnd: int, host: str) -> tuple:
+    """(ok, texto_leido, error): lee por OCR la franja superior de la ventana
+    (pestañas + barra de direcciones) y confirma que el dominio `host` aparece.
+
+    Reintenta unas pocas veces con una espera corta antes de dar por fallida
+    la verificación: la barra puede tardar en pintar el dominio y el OCR de
+    esa franja es intermitente (limitación conocida desde I.4). En cuanto el
+    dominio aparece, corta y devuelve éxito; si tras todos los intentos no
+    apareció, devuelve fallo con el último texto/erros leído. NO relaja la
+    exigencia — un dominio que nunca se lee sigue siendo FALLO.
+    """
+    from herramientas_pantalla import pantalla_localizar_texto
+
+    ultimo_texto = ""
+    ultimo_error = None
+    for intento in range(_INTENTOS_VERIFICACION_OCR):
+        if intento:
+            time.sleep(_ESPERA_REINTENTO_OCR)
+        rect = _rect_ventana(hwnd)
+        if rect is None:
+            ultimo_error = "no se pudo leer el rectángulo de la ventana"
+            continue
+        wx, wy, ww, wh = rect
+        resultado_ocr = pantalla_localizar_texto(
+            modo="region", x=wx, y=wy, ancho=ww,
+            alto=min(_ALTO_FRANJA_BARRA, wh), max_elementos=80,
+        )
+        if "error" in resultado_ocr:
+            ultimo_error = resultado_ocr["error"]
+            continue
+        texto_barra = " ".join(l["texto"] for l in resultado_ocr.get("lineas", []))
+        ultimo_texto = texto_barra
+        if host in re.sub(r"\s+", "", texto_barra).lower():
+            return True, texto_barra, None
+    return False, ultimo_texto, ultimo_error
+
+
 # ── Herramienta ────────────────────────────────────────────────────────────────
 
 def navegador_abrir(url: str) -> dict:
@@ -334,28 +380,19 @@ def navegador_abrir(url: str) -> dict:
 
     time.sleep(_ESPERA_CARGA_PAGINA)
 
-    # 6) Verificación por OCR — nunca proceder "a ciegas".
-    rect = _rect_ventana(hwnd)
-    if rect is None:
-        _registrar("FALLIDA (no se pudo leer la ventana para verificar)", url_pedida, host, "-")
-        return {"error": "Se navegó pero no se pudo verificar (no se pudo leer el rectángulo de la ventana)."}
-
-    wx, wy, ww, wh = rect
-    from herramientas_pantalla import pantalla_localizar_texto
-    resultado_ocr = pantalla_localizar_texto(
-        modo="region", x=wx, y=wy, ancho=ww, alto=min(_ALTO_FRANJA_BARRA, wh), max_elementos=80,
-    )
-    if "error" in resultado_ocr:
-        _registrar("FALLIDA (verificación OCR: error)", url_pedida, host, resultado_ocr["error"])
-        return {"error": (
-            f"Se navegó pero no se pudo verificar por OCR: {resultado_ocr['error']}. "
-            "Se trata como fallo: no se confirma la navegación."
-        )}
-
-    texto_barra = " ".join(l["texto"] for l in resultado_ocr.get("lineas", []))
-    texto_compacto = re.sub(r"\s+", "", texto_barra).lower()
-    if host not in texto_compacto:
-        _registrar("FALLIDA (OCR no coincide)", url_pedida, host, texto_barra)
+    # 6) Verificación por OCR — nunca proceder "a ciegas". Con reintentos
+    #    cortos (ver _verificar_dominio_ocr): la barra puede tardar en pintar
+    #    el dominio y el OCR de esa franja es intermitente. La exigencia no se
+    #    relaja: si el dominio nunca aparece, es FALLO.
+    ok_ocr, texto_barra, error_ocr = _verificar_dominio_ocr(hwnd, host)
+    if not ok_ocr:
+        if error_ocr and not texto_barra:
+            _registrar("FALLIDA (verificación OCR: error)", url_pedida, host, error_ocr)
+            return {"error": (
+                f"Se navegó pero no se pudo verificar por OCR: {error_ocr}. "
+                "Se trata como fallo: no se confirma la navegación."
+            )}
+        _registrar("FALLIDA (OCR no coincide)", url_pedida, host, texto_barra or (error_ocr or "-"))
         return {"error": (
             f"La navegación no se pudo confirmar: el dominio '{host}' no aparece en "
             "la barra de direcciones leída por OCR. Se aborta cualquier acción "
