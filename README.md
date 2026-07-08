@@ -91,4 +91,4 @@ Para cambiar el modelo de IA, busca la línea que llama a `ollama.chat()` y camb
 
 ## 📄 Licencia
 
-MIT — libre para usar, modificar y distribuir.
+Este proyecto está bajo la licencia MIT — libre para usar, modificar y distribuir. Ver [LICENSE](LICENSE) para el texto completo.
