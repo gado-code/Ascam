@@ -52,7 +52,37 @@ from pathlib import Path
 
 # ── Configuración ──────────────────────────────────────────────────────────────
 
-VAULT_PATH = Path(r"C:\Users\<usuario>\Documents\Obsidian Vault\Universidad")
+_RAIZ_PROYECTO = Path(__file__).resolve().parent
+_CONFIG_VAULT_PATH = _RAIZ_PROYECTO / "config_obsidian.json"
+
+
+def _cargar_vault_path():
+    """Lee la ruta del vault desde config_obsidian.json (NO versionado).
+
+    La ruta del vault es un dato personal — cada persona que clone el repo
+    tiene el suyo en otra ubicación — así que NO vive en el código ni se
+    versiona (mismo patrón fail-closed que config_pantalla.json/config_web.json,
+    pero gitignored porque la ruta sí es identificable). Si el archivo falta,
+    está roto, o no define 'vault_path', se devuelve None: Ascam NO adivina
+    ninguna ruta por defecto — falla con un mensaje claro cuando se usa una
+    herramienta de Obsidian (ver _error_vault). Los tests sobrescriben
+    VAULT_PATH directamente, así que este archivo no hace falta para la
+    regresión.
+    """
+    try:
+        crudo = json.loads(_CONFIG_VAULT_PATH.read_text(encoding="utf-8"))
+        ruta = crudo.get("vault_path")
+        if isinstance(ruta, str) and ruta.strip():
+            return Path(ruta.strip())
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+# None hasta que config_obsidian.json defina un vault_path válido. Se resuelve
+# al importar; los tests lo reasignan a una carpeta temporal. Nunca defaultea a
+# una ruta adivinada (el repo es público: cada quien configura la suya).
+VAULT_PATH = _cargar_vault_path()
 
 # Carpetas internas de Obsidian que no son notas del usuario.
 _CARPETAS_IGNORADAS = {".obsidian", ".trash"}
@@ -71,12 +101,15 @@ _NOMBRES_RESERVADOS = {
 # ── Helpers internos ───────────────────────────────────────────────────────────
 
 def _vault() -> Path | None:
-    """Devuelve la ruta del vault si existe y es una carpeta; si no, None.
+    """Devuelve la ruta del vault si está configurada y es una carpeta; si no, None.
 
     La validación ocurre en cada llamada (no al importar) para que un vault
     ausente o mal configurado produzca un error claro en el resultado de la
-    herramienta en lugar de tumbar la app al arrancar.
+    herramienta en lugar de tumbar la app al arrancar. VAULT_PATH None (sin
+    configurar) también cae acá → None, sin adivinar ninguna ruta.
     """
+    if VAULT_PATH is None:
+        return None
     ruta = Path(VAULT_PATH)
     if ruta.is_dir():
         return ruta
@@ -84,11 +117,20 @@ def _vault() -> Path | None:
 
 
 def _error_vault() -> dict:
+    if VAULT_PATH is None:
+        return {
+            "error": (
+                "El vault de Obsidian no está configurado. Creá el archivo "
+                f"'{_CONFIG_VAULT_PATH.name}' en la carpeta del proyecto con el "
+                'contenido {"vault_path": "RUTA\\\\A\\\\TU\\\\VAULT"} apuntando a '
+                "tu carpeta de Obsidian (podés copiar config_obsidian.example.json "
+                "como plantilla). Sin eso, las herramientas de Obsidian no funcionan."
+            )
+        }
     return {
         "error": (
-            f"No se encontró el vault de Obsidian en: {VAULT_PATH}. "
-            "Verifica que la carpeta exista o corrige VAULT_PATH en "
-            "herramientas_obsidian.py."
+            f"No se encontró el vault de Obsidian en la ruta configurada: {VAULT_PATH}. "
+            f"Verificá que la carpeta exista o corregí 'vault_path' en {_CONFIG_VAULT_PATH.name}."
         )
     }
 

@@ -17,6 +17,11 @@ memoria.db
 # memoria.db y el vault de Obsidian, y contiene resúmenes personales
 chroma_db/
 
+# Config del vault de Obsidian: contiene la ruta personal del vault (dato
+# identificable, repo público). El formato se documenta en el .example
+# versionado; el archivo real con la ruta nunca se sube.
+config_obsidian.json
+
 # Configuración de Claude / editores
 .claude/
 

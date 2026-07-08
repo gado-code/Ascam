@@ -1,0 +1,20 @@
+{
+    "_comentario": [
+        "Plantilla de configuración del vault de Obsidian (Fase D).",
+        "",
+        "La ruta del vault es un dato PERSONAL (cada quien tiene su carpeta de",
+        "Obsidian en otra ubicación) y el repo es público, así que NO se versiona:",
+        "el archivo real 'config_obsidian.json' está en .gitignore. Este .example",
+        "sí se versiona como referencia del formato.",
+        "",
+        "Para configurar: copiá este archivo a 'config_obsidian.json' (misma",
+        "carpeta) y poné en 'vault_path' la ruta absoluta a tu vault. En Windows",
+        "usá dobles barras invertidas en el JSON, p.ej.:",
+        "  \"vault_path\": \"C:\\\\Users\\\\tu-usuario\\\\Documents\\\\Mi Vault\"",
+        "",
+        "Fail-closed: si config_obsidian.json falta, está roto o no define",
+        "'vault_path', Ascam NO adivina ninguna ruta — las herramientas de",
+        "Obsidian devuelven un error claro indicando que hay que configurarlo."
+    ],
+    "vault_path": "C:\\Users\\tu-usuario\\Documents\\Obsidian Vault\\TuVault"
+}
