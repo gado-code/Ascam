@@ -28,6 +28,7 @@ Código de salida:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -41,7 +42,16 @@ if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8
 RAIZ = Path(__file__).resolve().parent
 
 EMAIL_CORPORATIVO = "email-corporativo-redactado@ejemplo.com"
-USUARIO_WINDOWS = os.environ.get("USERNAME") or os.environ.get("USER") or "JoseTorres"
+# Usuario de Windows a buscar en las rutas del historial. Se detecta del
+# entorno (o de getpass como respaldo) — NO se hardcodea ningún nombre real:
+# el repo es público y el escáner audita el repo de quien lo corra, sea quien
+# sea. Se puede forzar con la variable de entorno ASCAM_USUARIO_AUDITORIA.
+USUARIO_WINDOWS = (
+    os.environ.get("ASCAM_USUARIO_AUDITORIA")
+    or os.environ.get("USERNAME")
+    or os.environ.get("USER")
+    or getpass.getuser()
+)
 
 # Extensiones binarias conocidas del repo — no tiene sentido decodificarlas como texto.
 EXT_BINARIAS = {".ico", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".db", ".sqlite", ".woff", ".woff2", ".ttf"}
