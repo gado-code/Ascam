@@ -1,0 +1,19 @@
+{
+    "_comentario": [
+        "Plantilla de configuración del escaneo de privacidad (escaneo_privacidad.py).",
+        "",
+        "El email a buscar es un dato identificable — no vive hardcodeado en el",
+        "código de un repo público (mismo criterio que config_obsidian.json en",
+        "esta misma auditoría). El archivo real 'config_privacidad.json' está en",
+        ".gitignore; este .example sí se versiona como referencia del formato.",
+        "",
+        "Para configurar: copiá este archivo a 'config_privacidad.json' (misma",
+        "carpeta) y poné en 'email_corporativo' el email que querés que el",
+        "escaneo busque en el historial de commits y en el contenido de archivos.",
+        "",
+        "Fail-closed: si config_privacidad.json falta, está roto, o no define",
+        "'email_corporativo', escaneo_privacidad.py se niega a correr — no",
+        "reporta 'sin hallazgos' sin haber podido verificar nada."
+    ],
+    "email_corporativo": "ejemplo@tu-empresa-vieja.com"
+}

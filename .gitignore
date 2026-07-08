@@ -17,6 +17,16 @@ memoria.db
 # memoria.db y el vault de Obsidian, y contiene resúmenes personales
 chroma_db/
 
+# Config del vault de Obsidian: contiene la ruta personal del vault (dato
+# identificable, repo público). El formato se documenta en el .example
+# versionado; el archivo real con la ruta nunca se sube.
+config_obsidian.json
+
+# Config del escaneo de privacidad: contiene el email corporativo real a
+# buscar en el historial (dato identificable). Mismo patrón que
+# config_obsidian.json — el .example versionado documenta el formato.
+config_privacidad.json
+
 # Configuración de Claude / editores
 .claude/
 
@@ -29,6 +39,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Capturas de pantalla de Fase H.5 (imágenes con contenido personal;
+# el texto extraído vive en memoria.db, también ignorada)
+capturas/
 
 # Resultados de scripts de medición (bakeoff, regresión, smoke) — regenerables
 bakeoff_c4_*.json

@@ -1,0 +1,27 @@
+{
+    "_comentario": [
+        "Configuracion de la lectura/localizacion de pantalla con OCR local",
+        "(Fase H.5 pantalla_leer + Fase I.2 pantalla_localizar_texto). El",
+        "OCR es 100% local (motor nativo de Windows): nada sale de esta",
+        "computadora. Aun asi ambas herramientas pueden ver TODO lo visible",
+        "en pantalla, por eso comparten el mismo toggle fail-closed y log.",
+        "",
+        "captura_habilitada: false = las DOS herramientas quedan",
+        "desactivadas por completo. Si este archivo falta o esta roto,",
+        "mismo efecto.",
+        "",
+        "max_capturas_guardadas: cuantas capturas de pantalla_leer (imagen +",
+        "texto) se conservan; al superarlo se purgan las mas viejas. Techo",
+        "duro 30 (un valor mayor se recorta a 30 en el codigo).",
+        "pantalla_localizar_texto (I.2) NO usa este limite: es efimera a",
+        "proposito, no guarda imagen ni fila en memoria.db.",
+        "",
+        "Las imagenes de pantalla_leer van a capturas/ y el registro",
+        "auditable de AMBAS herramientas a capturas_pantalla.log — ambos",
+        "excluidos de git via .gitignore.",
+        "Los cambios en este archivo aplican en la siguiente llamada,",
+        "sin reiniciar Ascam."
+    ],
+    "captura_habilitada": true,
+    "max_capturas_guardadas": 25
+}

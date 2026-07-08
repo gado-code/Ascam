@@ -1,0 +1,18 @@
+{
+    "_comentario": [
+        "Allowlist de carpetas legibles por las herramientas de archivos (Fase H.2).",
+        "Modelo de seguridad: TODO bloqueado salvo lo listado aqui. Subcarpetas",
+        "de una entrada quedan permitidas; cualquier ruta fuera se rechaza.",
+        "Sintaxis: '~' se expande al perfil del usuario actual de Windows,",
+        "las variables %ASI% de entorno tambien se expanden, y el token",
+        "'<proyecto>' es la carpeta raiz de Ascam (donde vive este archivo).",
+        "Editar esta lista NO requiere reiniciar Ascam: se relee en cada llamada.",
+        "OJO repo publico: si agregas rutas personales, revisalas antes de un push."
+    ],
+    "carpetas_permitidas": [
+        "~/Documents",
+        "~/Desktop",
+        "~/Downloads",
+        "<proyecto>"
+    ]
+}

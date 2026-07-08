@@ -126,6 +126,11 @@ def resumen_dia() -> dict:
 # inspect.signature lo descarta porque "confirmado" no es parte de la firma
 # real (p.ej. de notas_borrar(id_nota)) — solo del wrapper.
 
+# ⚠ DUPLICADO A PROPÓSITO: herramientas_obsidian._requiere_confirmacion es una
+# copia byte-a-byte de esta función (mismo bytecode; solo difieren nombre y
+# docstring). No se importa allí para evitar el ciclo con el import de fusión
+# del final de este archivo. Si cambias ESTA función, sincroniza LA OTRA a
+# mano — verificación: python test_obsidian_avanzado.py (check de identidad).
 def requiere_confirmacion(fn):
     """Bloquea la ejecución de `fn` salvo que se reciba confirmado=True real."""
     @functools.wraps(fn)
@@ -467,3 +472,150 @@ from herramientas_obsidian import OBSIDIAN_TOOL_REGISTRY, OBSIDIAN_TOOLS
 
 TOOL_REGISTRY.update(OBSIDIAN_TOOL_REGISTRY)
 TOOLS.extend(OBSIDIAN_TOOLS)
+
+# ── Fase H.1 — Historial de portapapeles (captura manual) ─────────────────────
+
+from clipboard_history import CLIPBOARD_TOOL_REGISTRY, CLIPBOARD_TOOLS
+
+TOOL_REGISTRY.update(CLIPBOARD_TOOL_REGISTRY)
+TOOLS.extend(CLIPBOARD_TOOLS)
+
+# ── Fase H.2 — Lectura de archivos con allowlist ──────────────────────────────
+
+from herramientas_archivos import ARCHIVOS_TOOL_REGISTRY, ARCHIVOS_TOOLS
+
+TOOL_REGISTRY.update(ARCHIVOS_TOOL_REGISTRY)
+TOOLS.extend(ARCHIVOS_TOOLS)
+
+# ── Fase H.3 — Comparador de archivos y notas (reusa el gate de H.2) ──────────
+
+from herramientas_diff import DIFF_TOOL_REGISTRY, DIFF_TOOLS
+
+TOOL_REGISTRY.update(DIFF_TOOL_REGISTRY)
+TOOLS.extend(DIFF_TOOLS)
+
+# ── Fase H.4 — Búsqueda web controlada (categoría EXTERNAL_EXPOSURE) ──────────
+#
+# Primera herramienta que SALE de esta computadora — excepción consciente a
+# la regla "100% local" del proyecto, contenida en herramientas_web.py.
+#
+# Categorías del registro a partir de H.4 (campo opcional "categoria"):
+#   · sin campo, destructiva=False → SAFE_READONLY  (local, solo lectura)
+#   · sin campo, destructiva=True  → DESTRUCTIVE    (gate C.3: diálogo +
+#                                                    decorador confirmado=True)
+#   · "EXTERNAL_EXPOSURE"          → no modifica nada local (C.3 no aplica),
+#     pero envía datos hacia afuera; su contención vive DENTRO de la
+#     herramienta: toggle offline estricto en config_web.json, límite por
+#     hora y log de auditoría obligatorio (busquedas_web.log).
+
+from herramientas_web import WEB_TOOL_REGISTRY, WEB_TOOLS
+
+TOOL_REGISTRY.update(WEB_TOOL_REGISTRY)
+TOOLS.extend(WEB_TOOLS)
+
+# ── Fase H.5 — Lectura de pantalla con OCR local ──────────────────────────────
+#
+# EXTERNAL_EXPOSURE variante LOCAL: no toca la red (OCR nativo de Windows),
+# pero ve todo lo visible en pantalla → misma gobernanza que web_buscar
+# (toggle en config_pantalla.json, log auditable, retención corta) y además
+# INVOCACIÓN EXCLUSIVAMENTE MANUAL (nunca heartbeat, nunca background).
+#
+# Extendido en Fase I.2: pantalla_localizar_texto (mismo módulo, misma
+# categoría y mismo toggle/log) devuelve líneas y palabras con coordenadas
+# ABSOLUTAS de pantalla — el "ver con coordenadas" que necesita un modelo
+# sin visión para saber DÓNDE está algo, sin ejecutar ninguna acción. A
+# diferencia de CURSOR_CONTROL (I.1), esta SÍ se expone al modelo (solo
+# lectura, no mueve/clickea nada).
+
+from herramientas_pantalla import PANTALLA_TOOL_REGISTRY, PANTALLA_TOOLS
+
+TOOL_REGISTRY.update(PANTALLA_TOOL_REGISTRY)
+TOOLS.extend(PANTALLA_TOOLS)
+
+# ── Fase H.6 — Control de ventanas (listar + enfocar únicamente) ──────────────
+#
+# Nueva categoría SYSTEM_ACTION (ventana_enfocar): acción sobre el sistema
+# operativo — cambia el foco entre ventanas ya abiertas — pero reversible y
+# 100% local: ni destructiva (no cierra ni modifica nada → sin gate C.3) ni
+# de exposición (nada sale de la máquina → sin toggle/log de H.4/H.5).
+# ventanas_listar es SAFE_READONLY normal. ⚠ Cerrar ventanas o matar
+# procesos quedó explícitamente fuera de H.6: si se agrega en el futuro es
+# DESTRUCTIVE con gate C.3 obligatorio (aviso grande en herramientas_ventanas.py).
+
+from herramientas_ventanas import VENTANAS_TOOL_REGISTRY, VENTANAS_TOOLS
+
+TOOL_REGISTRY.update(VENTANAS_TOOL_REGISTRY)
+TOOLS.extend(VENTANAS_TOOLS)
+
+# ── Fase H.7 — Control de reproductor de música (SMTC, sin API de terceros) ───
+#
+# musica_controlar usa la categoría SYSTEM_ACTION (mismo criterio que
+# ventana_enfocar de H.6): actúa sobre el sistema (play/pause/siguiente/
+# anterior) pero es reversible y no destruye nada del usuario → sin gate
+# C.3. musica_estado es SAFE_READONLY normal. Control vía System Media
+# Transport Controls (Windows.Media.Control, familia pywinrt de H.5) —
+# funciona con cualquier app que se integre con los controles multimedia
+# de Windows (Spotify, VLC, navegadores, etc.) sin API keys ni código
+# específico por app: ver docstring de herramientas_musica.py.
+
+from herramientas_musica import MUSICA_TOOL_REGISTRY, MUSICA_TOOLS
+
+TOOL_REGISTRY.update(MUSICA_TOOL_REGISTRY)
+TOOLS.extend(MUSICA_TOOLS)
+
+# ── Fase I.1 — Primitivas de control de cursor + freno de emergencia ─────────
+#
+# Nueva categoría CURSOR_CONTROL — MÁS sensible que SYSTEM_ACTION: no actúa
+# sobre un objetivo acotado (una ventana, una sesión de medios) sino sobre
+# CUALQUIER punto de la pantalla y CUALQUIER aplicación con foco (ver aviso
+# grande en el docstring de herramientas_cursor.py). Gobernanza mínima antes
+# de que cualquier fase futura las use de verdad: toggle fail-closed en
+# config_cursor.json, log detallado (cursor_control.log) y, sobre todo, el
+# FRENO DE EMERGENCIA — hooks WH_MOUSE_LL/WH_KEYBOARD_LL que detectan input
+# físico real del usuario (sin bandera *_INJECTED) y abortan la secuencia
+# en curso de inmediato.
+#
+# CURSOR_TOOLS está intencionalmente vacía: el modelo NO puede invocar estas
+# primitivas todavía. Solo quedan en TOOL_REGISTRY para que I.2 (localización
+# por OCR), I.3 (allowlist) y I.4 (gate de irreversibilidad con C.3) puedan
+# construir sobre ellas.
+
+from herramientas_cursor import CURSOR_TOOL_REGISTRY, CURSOR_TOOLS
+
+TOOL_REGISTRY.update(CURSOR_TOOL_REGISTRY)
+TOOLS.extend(CURSOR_TOOLS)
+
+# ── Fase I.3 — Navegación de Brave con allowlist + verificación OCR ─────────
+#
+# navegador_abrir: categoría CURSOR_CONTROL (mismo criterio que I.1, no
+# I.2 — es una acción real sobre un navegador de verdad, no una lectura
+# pasiva). USA sin duplicar: herramientas_cursor.py (I.1, extendido acá
+# con cursor_atajo_teclado para Ctrl+L/Enter), herramientas_pantalla.py
+# (I.2, pantalla_localizar_texto para verificar la barra de direcciones
+# real por OCR) y herramientas_ventanas.py (H.6, para identificar y
+# enfocar la ventana nueva). Doble validación de dominio (allowlist en
+# dominios_permitidos.json ANTES de escribir la URL + OCR DESPUÉS de
+# navegar) y ventana en modo invitado (--guest --new-window: nunca toca
+# el perfil/sesión real del usuario). NAVEGADOR_TOOLS vacía a propósito
+# — se expone recién en I.4 (gate de irreversibilidad con C.3).
+
+from herramientas_navegador import NAVEGADOR_TOOL_REGISTRY, NAVEGADOR_TOOLS
+
+TOOL_REGISTRY.update(NAVEGADOR_TOOL_REGISTRY)
+TOOLS.extend(NAVEGADOR_TOOLS)
+
+# ── Fase I.4 — Orquestación de alto nivel + gate de irreversibilidad ─────────
+#
+# navegador_ejecutar_tarea: ÚNICA herramienta de toda la Fase I expuesta al
+# modelo (TAREA_TOOLS deja de estar vacía) — orquesta I.3 (navegar) + I.2
+# (localizar por texto) + I.1 (mover/click/escribir/scroll) en pasos de alto
+# nivel. Categoría CURSOR_CONTROL: destructiva=False a nivel TOOL_REGISTRY
+# (el gate de C.3 no aplica a la herramienta completa, sino a pasos
+# INDIVIDUALES marcados irreversibles dentro de su propia ejecución — ver
+# el docstring de herramientas_tarea.py para el diseño completo de esa
+# integración con C.3 y su interacción con el freno de emergencia de I.1).
+
+from herramientas_tarea import TAREA_TOOL_REGISTRY, TAREA_TOOLS
+
+TOOL_REGISTRY.update(TAREA_TOOL_REGISTRY)
+TOOLS.extend(TAREA_TOOLS)

@@ -1,0 +1,31 @@
+#!/bin/sh
+# pre-push — red de seguridad permanente contra fugas de privacidad.
+#
+# Corre escaneo_privacidad.py sobre TODO el historial de git y bloquea el
+# push si encuentra cualquier hallazgo (email corporativo, rutas con el
+# usuario real de Windows, o archivos sensibles committeados alguna vez).
+# No reescribe nada — solo reporta y bloquea. Ver escaneo_privacidad.py.
+#
+# Instalado vía: git config core.hooksPath githooks
+
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+cd "$REPO_ROOT" || exit 1
+
+echo ""
+echo "── pre-push: escaneando privacidad del historial completo de git ──"
+
+python escaneo_privacidad.py --silencioso
+RESULTADO=$?
+
+if [ "$RESULTADO" -ne 0 ]; then
+    echo ""
+    echo "✘ PUSH BLOQUEADO: el escaneo de privacidad encontró hallazgos."
+    echo "  Corré 'python escaneo_privacidad.py' (sin --silencioso) para ver el detalle completo."
+    echo "  Este bloqueo es intencional hasta resolver la reescritura de historial"
+    echo "  (git-filter-repo) con aprobación explícita — ver el reporte de auditoría."
+    echo ""
+    exit 1
+fi
+
+echo "✔ Escaneo de privacidad sin hallazgos en (a)/(b)/(c) — push permitido."
+exit 0

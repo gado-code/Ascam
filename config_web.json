@@ -1,0 +1,22 @@
+{
+    "_comentario": [
+        "Configuracion de la busqueda web de Ascam (Fase H.4, EXTERNAL_EXPOSURE).",
+        "Es la UNICA herramienta que envia datos fuera de esta computadora",
+        "(solo la consulta de busqueda, via DuckDuckGo, sin API key).",
+        "",
+        "modo_offline_estricto: true = la busqueda web queda COMPLETAMENTE",
+        "desactivada (Ascam vuelve a ser 100% local). Si este archivo falta",
+        "o esta roto, el efecto es el mismo: nada sale a la red.",
+        "",
+        "max_busquedas_por_hora: ventana deslizante de 1 hora; techo duro 10",
+        "(un valor mayor se recorta a 10 en el codigo).",
+        "",
+        "Cada intento queda registrado en busquedas_web.log (cubierto por el",
+        "patron *.log del .gitignore: nunca se sube al repo).",
+        "Los cambios en este archivo aplican en la siguiente busqueda,",
+        "sin reiniciar Ascam."
+    ],
+    "modo_offline_estricto": false,
+    "max_busquedas_por_hora": 10,
+    "max_resultados": 5
+}

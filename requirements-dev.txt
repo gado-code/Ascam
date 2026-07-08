@@ -1,0 +1,14 @@
+# Dependencias de DESARROLLO — NO son necesarias para correr Ascam.
+# Instalar con:  pip install -r requirements-dev.txt
+#
+# Herramientas de análisis estático usadas en la auditoría (Fase 3):
+#   · bandit — análisis de seguridad estático para Python
+#   · mypy   — chequeo de tipos estático
+#   · ruff   — linter general (variables sin usar, imports rotos, bugs probables)
+#
+# Se mantienen separadas de requirements.txt (producción) a propósito: quien
+# solo quiere usar Ascam no necesita instalarlas.
+
+bandit==1.9.4
+mypy==2.2.0
+ruff==0.15.20

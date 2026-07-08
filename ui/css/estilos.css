@@ -17,6 +17,22 @@
 
 * { box-sizing: border-box; }
 
+/* ── Selección de texto ──────────────────────────────────────────────────
+   app.py abre la ventana con text_select=True (el default de pywebview es
+   False e inyecta user-select:none GLOBAL, que hacía imposible copiar los
+   mensajes del chat). La selección queda habilitada en general y se apaga
+   SOLO en las superficies de control: el contenido del chat, el texto de
+   los diálogos de confirmación y los inputs siguen seleccionables. */
+.sidebar,
+.cabecera,
+.menu-contextual,
+.titulo-confirmacion,
+.titulo-neutro,
+button {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 html, body {
   margin: 0;
   height: 100%;

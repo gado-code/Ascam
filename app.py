@@ -145,6 +145,14 @@ class PuenteUI:
 
 PUENTE = PuenteUI()
 
+# Fase I.4: navegador_ejecutar_tarea pide confirmación de pasos irreversibles
+# DESDE DENTRO de su propia ejecución (no vía el gate externo de
+# destructiva=True) — necesita el MISMO canal real (modal + clic del
+# usuario) que C.3 ya usa, sin que herramientas_tarea.py importe app.py
+# (ciclo UI→herramientas). Se registra una sola vez, acá.
+import herramientas_tarea
+herramientas_tarea.registrar_confirmador(PUENTE.pedir_confirmacion)
+
 
 # ── Fase D — Heartbeat: entrega de resultados del scheduler ───────────────────
 
@@ -297,6 +305,11 @@ if __name__ == "__main__":
         width=980,
         height=640,
         min_size=(680, 460),
+        # El default de pywebview (False) inyecta user-select:none GLOBAL y
+        # hacía imposible seleccionar/copiar los mensajes del chat. Con True
+        # la selección funciona; estilos.css la apaga solo en los controles
+        # (sidebar, cabecera, botones, menú contextual).
+        text_select=True,
     )
     ventana.events.shown += _aplicar_icono
 

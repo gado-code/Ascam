@@ -1,0 +1,5 @@
+# Los hooks son scripts shell POSIX ejecutados por sh.exe (Git Bash). Con
+# core.autocrlf=true, un checkout normal los convertiría a CRLF y rompería
+# el shebang / la ejecución línea por línea. Forzar LF siempre, sin importar
+# la config local de autocrlf de quien clone el repo.
+githooks/* text eol=lf

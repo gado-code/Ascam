@@ -1,0 +1,30 @@
+{
+    "_comentario": [
+        "Allowlist de dominios para navegacion controlada de Ascam (Fase I.3).",
+        "Modelo de seguridad: TODO bloqueado salvo lo listado aqui. Un dominio",
+        "listado permite coincidencia EXACTA y cualquier SUBDOMINIO suyo (p.ej.",
+        "'github.com' permite tambien 'docs.github.com', pero 'docs.python.org'",
+        "NO permite 'python.org' a secas -- la regla nunca sube al dominio padre).",
+        "",
+        "Fail-closed: si este archivo falta o esta roto (JSON invalido o falta",
+        "la clave 'dominios_permitidos'), NINGUNA navegacion procede -- distinto",
+        "de una lista vacia, que simplemente no permite nada (mismo efecto",
+        "practico, pero el error es mas claro: archivo roto vs. lista vacia).",
+        "",
+        "Editar esta lista NO requiere reiniciar Ascam: se relee en cada llamada.",
+        "Cada navegacion se valida DOS veces: antes de escribir la URL (contra",
+        "esta lista) y despues de navegar (leyendo la barra de direcciones real",
+        "con OCR, ver herramientas_navegador.py) -- las dos deben coincidir.",
+        "OJO repo publico: si agregas dominios internos/privados, revisalos",
+        "antes de un push."
+    ],
+    "dominios_permitidos": [
+        "github.com",
+        "docs.python.org",
+        "wikipedia.org",
+        "ollama.com",
+        "notion.so",
+        "stackoverflow.com",
+        "pypi.org"
+    ]
+}
