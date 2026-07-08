@@ -516,17 +516,17 @@ def obsidian_listar_enlaces(nombre_o_ruta: str) -> dict:
     # Salientes: cada wikilink de la nota, con si su destino existe hoy —
     # un enlace hacia una nota inexistente ya está roto (útil para auditar).
     salientes = []
-    for e in _extraer_wikilinks(contenido):
-        if not e["objetivo"]:
+    for wikilink in _extraer_wikilinks(contenido):
+        if not wikilink["objetivo"]:
             continue  # [[#ancla]] interno: no apunta a otra nota
         destino = next(
             (rel.as_posix() for r, rel in _iterar_notas(vault)
-             if _enlace_apunta_a(e["objetivo"], r.stem, rel.as_posix())),
+             if _enlace_apunta_a(wikilink["objetivo"], r.stem, rel.as_posix())),
             None,
         )
         entrada = {
-            "enlace": e["crudo"],
-            "objetivo": e["objetivo"],
+            "enlace": wikilink["crudo"],
+            "objetivo": wikilink["objetivo"],
             "existe": destino is not None,
         }
         if destino:

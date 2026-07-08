@@ -438,7 +438,7 @@ def _consultar(coleccion_nombre: str, vector: list[float], umbral: float) -> lis
     return resultados
 
 
-def buscar_contexto(texto: str, *, umbral: float = None) -> tuple[str | None, dict]:
+def buscar_contexto(texto: str, *, umbral: float | None = None) -> tuple[str | None, dict]:
     """Busca en ambas colecciones y arma el bloque de contexto para el modelo.
 
     Devuelve (contexto, detalles):
