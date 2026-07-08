@@ -427,8 +427,11 @@ def _consultar(coleccion_nombre: str, vector: list[float], umbral: float) -> lis
         include=["documents", "metadatas", "distances"],
     )
     resultados = []
+    # strict=True: las tres listas paralelas de ChromaDB (documents/metadatas/
+    # distances) SIEMPRE tienen la misma longitud; si alguna vez difirieran,
+    # es mejor un error explícito que un zip que trunca en silencio.
     for doc, meta, dist in zip(
-        res["documents"][0], res["metadatas"][0], res["distances"][0]
+        res["documents"][0], res["metadatas"][0], res["distances"][0], strict=True
     ):
         if dist <= umbral:
             resultados.append({"documento": doc, "meta": meta or {}, "distancia": dist})
