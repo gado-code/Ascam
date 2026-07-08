@@ -51,3 +51,9 @@ smoke_out.txt
 # Variables de entorno
 .env
 .env.local
+
+# Relic de los primeros commits del proyecto (antes de tomar su forma
+# actual): repo git propio anidado, nunca fue un submódulo real
+# registrado (sin .gitmodules). Se deja en disco localmente, ignorada
+# del todo por este repo.
+ASCAM-B/
