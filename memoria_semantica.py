@@ -454,8 +454,20 @@ def buscar_contexto(texto: str, *, umbral: float = None) -> tuple[str | None, di
         detalles["t_embedding"] = round(time.perf_counter() - t0, 3)
 
         t1 = time.perf_counter()
-        sesiones = _consultar(COLECCION_SESIONES, vector, umbral)
-        notas = _consultar(COLECCION_OBSIDIAN, vector, umbral)
+        try:
+            sesiones = _consultar(COLECCION_SESIONES, vector, umbral)
+            notas = _consultar(COLECCION_OBSIDIAN, vector, umbral)
+        except Exception:
+            # ChromaDB en Windows puede fallar de forma TRANSITORIA justo
+            # después de un delete_collection + recreate (reindexar) con
+            # "Error creating hnsw segment reader: Nothing found on disk"
+            # — observado una única vez bajo contención de disco (regresión
+            # corriendo en background tras un git commit). Un reintento con
+            # delay corto lo absorbe; si falla de nuevo, es un error real y
+            # se degrada con gracia como siempre (el turno sigue sin memoria).
+            time.sleep(0.3)
+            sesiones = _consultar(COLECCION_SESIONES, vector, umbral)
+            notas = _consultar(COLECCION_OBSIDIAN, vector, umbral)
         detalles["t_chroma"] = round(time.perf_counter() - t1, 3)
         detalles["t_total"] = round(time.perf_counter() - t0, 3)
         detalles["n_sesiones"] = len(sesiones)
