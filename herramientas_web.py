@@ -385,7 +385,7 @@ WEB_TOOLS: list = [
                         "type": "string",
                         "description": (
                             "Qué buscar, en palabras clave concretas "
-                            "(p.ej. 'fechas matrícula universidad 2026')."
+                            "(p.ej. 'fechas de matrícula universidad 2026')."
                         ),
                     }
                 },
