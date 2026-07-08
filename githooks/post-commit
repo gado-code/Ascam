@@ -1,0 +1,32 @@
+#!/bin/sh
+# post-commit — corre la regresión headless completa EN BACKGROUND tras cada
+# commit, sin bloquear. El commit ya terminó cuando este hook arranca; si la
+# regresión falla, queda anotado de forma visible en regresion_post_commit.log
+# (cubierto por el patrón *.log del .gitignore, nunca se sube al repo).
+#
+# Instalado vía: git config core.hooksPath githooks
+
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 0
+cd "$REPO_ROOT" || exit 0
+
+LOG="$REPO_ROOT/regresion_post_commit.log"
+COMMIT="$(git rev-parse --short HEAD)"
+FECHA="$(date '+%Y-%m-%d %H:%M:%S')"
+
+(
+    SALIDA="$(python run_all_tests.py 2>&1)"
+    CODIGO=$?
+    {
+        echo "════════════════════════════════════════════════════════════"
+        if [ "$CODIGO" -eq 0 ]; then
+            echo "[$FECHA] commit $COMMIT — PASS"
+        else
+            echo "[$FECHA] commit $COMMIT — <<<< FAIL >>>> (exit $CODIGO)"
+        fi
+        echo "$SALIDA"
+        echo ""
+    } >> "$LOG" 2>&1
+) &
+disown 2>/dev/null || true
+
+exit 0
