@@ -432,7 +432,21 @@ class _FrenoEmergencia:
         self._hook_mouse = _user32.SetWindowsHookExW(WH_MOUSE_LL, self._cb_mouse, None, 0)
         self._hook_teclado = _user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._cb_teclado, None, 0)
         if not self._hook_mouse or not self._hook_teclado:
-            self._fallo_instalacion = f"SetWindowsHookExW falló (error {ctypes.get_last_error()})"
+            # Uno de los dos hooks pudo instalarse aunque el otro fallara. Si
+            # se retornara sin desinstalarlo quedaría un hook global de bajo
+            # nivel VIVO pero sin este message loop bombeándolo — un leak: el
+            # __enter__ va a lanzar RuntimeError (fail-closed) y __exit__ NO
+            # corre cuando __enter__ falla, así que nadie más lo limpiaría.
+            # Se captura get_last_error() ANTES de desinstalar (UnhookWindows-
+            # HookEx pisa el último error) para no perder el código real.
+            error = ctypes.get_last_error()
+            if self._hook_mouse:
+                _user32.UnhookWindowsHookEx(self._hook_mouse)
+                self._hook_mouse = None
+            if self._hook_teclado:
+                _user32.UnhookWindowsHookEx(self._hook_teclado)
+                self._hook_teclado = None
+            self._fallo_instalacion = f"SetWindowsHookExW falló (error {error})"
             self._instalado.set()
             return
         self._instalado.set()
