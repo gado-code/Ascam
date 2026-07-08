@@ -71,12 +71,24 @@ def _diff_seccion(texto_a: str, texto_b: str, etiqueta_a: str, etiqueta_b: str,
     recortar: aunque el texto llegue truncado, el modelo sabe la magnitud
     real del cambio.
     """
+    lineas_a, lineas_b = texto_a.splitlines(), texto_b.splitlines()
     lineas = list(difflib.unified_diff(
-        texto_a.splitlines(), texto_b.splitlines(),
+        lineas_a, lineas_b,
         fromfile=etiqueta_a, tofile=etiqueta_b, lineterm="",
     ))
-    agregadas = sum(1 for l in lineas if l.startswith("+") and not l.startswith("+++"))
-    eliminadas = sum(1 for l in lineas if l.startswith("-") and not l.startswith("---"))
+    # Los contadores NO se sacan escaneando el texto del diff por prefijo
+    # +/-: una línea de CONTENIDO que empieza con "++"/"--" (p.ej. el
+    # delimitador "---" del frontmatter de Obsidian, o una regla horizontal
+    # de Markdown) queda con prefijo "+++"/"---" en el diff y se confundiría
+    # con una cabecera, descontándose del total. Los opcodes de
+    # SequenceMatcher dan el conteo exacto independiente del contenido.
+    matcher = difflib.SequenceMatcher(a=lineas_a, b=lineas_b, autojunk=False)
+    agregadas = eliminadas = 0
+    for etiqueta, i1, i2, j1, j2 in matcher.get_opcodes():
+        if etiqueta in ("replace", "delete"):
+            eliminadas += i2 - i1
+        if etiqueta in ("replace", "insert"):
+            agregadas += j2 - j1
     diff = "\n".join(lineas)
 
     resultado = {
